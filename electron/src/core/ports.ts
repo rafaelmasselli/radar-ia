@@ -39,6 +39,12 @@ export interface WindowStateStore {
   save(bounds: WindowBounds): void;
 }
 
+/** Page zoom factor (1 = 100%), persisted between runs. */
+export interface ZoomStore {
+  load(): number;
+  save(factor: number): void;
+}
+
 /** Anything that displays the unread count (tray tooltip, taskbar badge). */
 export interface UnreadSink {
   setUnread(count: number): void;

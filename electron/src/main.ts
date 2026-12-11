@@ -13,6 +13,7 @@ import { UnreadBroadcaster, parseUnreadCount } from "./core/unread.js";
 import { createConfig, type AppConfig } from "./config.js";
 import { HttpRadarBackend } from "./infra/HttpRadarBackend.js";
 import { JsonWindowStateStore } from "./infra/JsonWindowStateStore.js";
+import { JsonZoomStore } from "./infra/JsonZoomStore.js";
 import { SystemdUserService } from "./infra/SystemdUserService.js";
 import { XdgAutostart } from "./infra/XdgAutostart.js";
 import { logger } from "./logger.js";
@@ -21,6 +22,7 @@ import { AppBadge } from "./ui/AppBadge.js";
 import { MainWindow } from "./ui/MainWindow.js";
 import { RadarApp } from "./ui/RadarApp.js";
 import { TrayController } from "./ui/TrayController.js";
+import { ZoomController } from "./ui/ZoomController.js";
 import { buildApplicationMenu } from "./ui/applicationMenu.js";
 
 const cli = parseCli(process.argv.slice(1));
@@ -45,6 +47,7 @@ function startDesktopApp(config: AppConfig): void {
   });
   const unread = new UnreadBroadcaster();
   unread.add(new AppBadge());
+  const zoom = new ZoomController(new JsonZoomStore(config.zoomFile));
 
   const window = new MainWindow({
     homeUrl: `${config.origin}/`,
@@ -57,6 +60,7 @@ function startDesktopApp(config: AppConfig): void {
     onTitleChange: (title) => {
       unread.setUnread(parseUnreadCount(title));
     },
+    zoom,
   });
   const radar = new RadarApp(window, backend, () => {
     app.quit();
@@ -72,8 +76,13 @@ function startDesktopApp(config: AppConfig): void {
   window.setHideOnClose(hasTray);
 
   Menu.setApplicationMenu(
-    buildApplicationMenu(() => {
-      radar.quit();
+    buildApplicationMenu({
+      zoom: (action) => {
+        zoom.apply(action);
+      },
+      quit: () => {
+        radar.quit();
+      },
     }),
   );
   app.on("second-instance", () => {

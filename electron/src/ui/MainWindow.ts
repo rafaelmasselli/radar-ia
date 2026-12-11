@@ -4,6 +4,7 @@ import type { NavigationPolicy } from "../core/navigation.js";
 import type { ExternalOpener, RadarBackend, WindowStateStore } from "../core/ports.js";
 import { logger } from "../logger.js";
 import { strings } from "./strings.js";
+import type { ZoomController } from "./ZoomController.js";
 
 export interface MainWindowOptions {
   readonly homeUrl: string;
@@ -14,6 +15,8 @@ export interface MainWindowOptions {
   readonly stateStore: WindowStateStore;
   readonly openExternal: ExternalOpener;
   readonly onTitleChange: (title: string) => void;
+  /** Page zoom handling; omitted, the page keeps Electron's defaults. */
+  readonly zoom?: Pick<ZoomController, "attach">;
   /** Render without a visible window (used by the self-test). */
   readonly offscreen?: boolean;
   readonly retryDelayMs?: number;
@@ -116,6 +119,7 @@ export class MainWindow {
     });
     this.restoreMaximized = bounds.maximized;
     this.attachNavigationPolicy(window.webContents);
+    this.options.zoom?.attach(window.webContents);
     this.attachLifecycle(window);
     this.window = window;
     return window;

@@ -10,6 +10,7 @@ export interface AppConfig {
   readonly offlinePagePath: string;
   readonly autostartFile: string;
   readonly windowStateFile: string;
+  readonly zoomFile: string;
 }
 
 /**
@@ -25,5 +26,6 @@ export function createConfig(appRoot: string, userDataDir: string): AppConfig {
     offlinePagePath: path.join(appRoot, "assets", "offline.html"),
     autostartFile: path.join(os.homedir(), ".config", "autostart", "radar-ia.desktop"),
     windowStateFile: path.join(userDataDir, "window-state.json"),
+    zoomFile: path.join(userDataDir, "zoom.json"),
   });
 }
