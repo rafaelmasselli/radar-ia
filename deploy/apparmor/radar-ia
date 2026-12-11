@@ -1,0 +1,15 @@
+# AppArmor profile for the Radar IA desktop app (Electron).
+#
+# Ubuntu 24.04+ blocks unprivileged user namespaces, which Chromium's sandbox
+# needs. Like the stock profiles for other Electron apps, this one only grants
+# `userns` to the installed binary, so the app keeps its sandbox enabled.
+
+abi <abi/5.0>,
+include <tunables/global>
+
+profile radar-ia @{HOME}/.local/opt/radar-ia/radar-ia flags=(unconfined) {
+  userns,
+
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/radar-ia>
+}

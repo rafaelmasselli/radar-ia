@@ -1,0 +1,56 @@
+{
+  "name": "radar-ia",
+  "productName": "Radar IA",
+  "version": "1.0.0",
+  "description": "Desktop shell for Radar IA: AI and software news served by the local radar_app.py",
+  "private": true,
+  "license": "UNLICENSED",
+  "author": "rafaelmasselli",
+  "type": "module",
+  "main": "out/main.js",
+  "desktopName": "radar-ia.desktop",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "npm run build && electron .",
+    "test": "npm run build && node --test \"out/**/*.test.js\"",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run format:check && npm run lint && npm test",
+    "selftest": "npm run build && electron . --selftest=selftest.png",
+    "dist": "npm run check && electron-builder --linux dir"
+  },
+  "build": {
+    "appId": "local.radar-ia",
+    "executableName": "radar-ia",
+    "files": [
+      "out/**/*.js",
+      "!out/**/*.test.js",
+      "assets/**",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "linux": {
+      "target": [
+        "dir"
+      ],
+      "icon": "assets/radar-ia.png",
+      "category": "Network"
+    }
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.5",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "eslint": "10.16.0",
+    "prettier": "3.10.2",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0"
+  }
+}

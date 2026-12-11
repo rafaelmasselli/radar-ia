@@ -1,0 +1,9 @@
+[Unit]
+Description=Vigia do WhatsApp do OpenClaw a cada 5 min
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

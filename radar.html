@@ -1,0 +1,680 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radar IA</title>
+<link rel="icon" href="/icon.svg">
+<style>
+:root {
+  --bg: #0e1116; --panel: #151a22; --panel-2: #1b212b; --line: #262d39;
+  --text: #e5e8ee; --muted: #8a93a3; --faint: #5d6574; --accent: #5ea8ff;
+  --ia: #a48bff; --seguranca: #ff6b6b; --software: #3fcf98; --release: #ffb547;
+  --imp5: #ff7a3d; --imp4: #ffb547; --imp3: #3a4352; --imp2: #262d39;
+  --shadow: 0 1px 2px rgba(0,0,0,.25);
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f5f6f8; --panel: #ffffff; --panel-2: #eef1f5; --line: #e2e6ec;
+    --text: #1b2230; --muted: #5d6676; --faint: #8b93a1; --accent: #2f7de1;
+    --ia: #7458e8; --seguranca: #e04545; --software: #1f9e6f; --release: #c98410;
+    --imp5: #f0602a; --imp4: #f2a516; --imp3: #c9d0da; --imp2: #e2e6ec;
+    --shadow: 0 1px 2px rgba(20,30,50,.06);
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+  background: var(--bg); color: var(--text); min-height: 100vh;
+}
+button, select, input { font: inherit; color: inherit; }
+a { color: inherit; }
+
+/* ---------- barra lateral ---------- */
+.side {
+  background: var(--panel); border-right: 1px solid var(--line);
+  display: flex; flex-direction: column; padding: 18px 12px; gap: 18px;
+  position: fixed; top: 0; left: 0; bottom: 0; width: 232px; overflow-y: auto; z-index: 10;
+}
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; font-weight: 650; font-size: 16px; }
+.brand img { width: 28px; height: 28px; }
+nav { display: flex; flex-direction: column; gap: 2px; }
+nav button {
+  all: unset; cursor: pointer; display: flex; align-items: center; gap: 10px;
+  padding: 7px 10px; border-radius: 8px; color: var(--muted);
+}
+nav button:hover { background: var(--panel-2); color: var(--text); }
+nav button[aria-current="true"] { background: var(--panel-2); color: var(--text); font-weight: 600; }
+nav .ico { width: 18px; text-align: center; }
+nav .count {
+  margin-left: auto; font-size: 11.5px; font-variant-numeric: tabular-nums;
+  background: var(--accent); color: #fff; border-radius: 10px; padding: 0 7px; line-height: 18px;
+}
+nav .count:empty { display: none; }
+nav .sep { height: 1px; background: var(--line); margin: 8px 6px; }
+.side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; padding: 0 6px; }
+.side-foot label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.side-foot select {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px;
+}
+#status { font-size: 11.5px; color: var(--faint); line-height: 1.5; }
+#status .warn { color: var(--imp4); }
+.keys { font-size: 11px; color: var(--faint); }
+.keys kbd {
+  font: 10.5px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px;
+  border-radius: 4px; padding: 0 4px; background: var(--panel-2);
+}
+
+/* ---------- topo ---------- */
+main { min-width: 0; margin-left: 232px; }
+.top {
+  position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(8px); border-bottom: 1px solid var(--line);
+  display: flex; gap: 10px; align-items: center; padding: 12px 28px;
+}
+.top h1 { font-size: 17px; margin: 0 8px 0 0; font-weight: 650; white-space: nowrap; }
+#q {
+  flex: 1; max-width: 420px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: 7px 11px; outline: none;
+}
+#q:focus { border-color: var(--accent); }
+.chk { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; white-space: nowrap; }
+.btn {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px;
+  cursor: pointer; white-space: nowrap; color: var(--text);
+}
+.btn:hover { border-color: var(--accent); }
+.btn:disabled { opacity: .55; cursor: progress; }
+.btn.pill { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+.btn.pill[hidden] { display: none; }
+.spacer { flex: 1; }
+
+/* ---------- lista ---------- */
+#list { padding: 8px 28px 80px; }
+/* colunas tipo "masonry": cada coluna empilha seus cards, sem buracos */
+.masonry { display: flex; gap: 14px; align-items: flex-start; }
+.mcol { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+.rels { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 0 14px; align-items: start; margin-top: 2px; }
+.repos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); gap: 0 14px; align-items: start; }
+.day { margin: 22px 0 8px; font-size: 12px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+.day .line { flex: 1; height: 1px; background: var(--line); }
+.ai-btn {
+  all: unset; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--ia);
+  padding: 1px 9px; border-radius: 10px; background: color-mix(in srgb, var(--ia) 13%, transparent);
+  text-transform: none; letter-spacing: normal; white-space: nowrap;
+}
+.ai-btn:hover { background: color-mix(in srgb, var(--ia) 24%, transparent); }
+.link { all: unset; cursor: pointer; color: var(--accent); font-size: 12px; }
+.link:hover { text-decoration: underline; }
+.ai {
+  grid-column: 1 / -1; margin-top: 10px; padding: 11px 14px; border-radius: 9px; font-size: 13.5px;
+  background: color-mix(in srgb, var(--ia) 8%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--ia) 28%, var(--line));
+}
+.ai-head { display: flex; gap: 10px; align-items: baseline; font-size: 12px; color: var(--faint); margin-bottom: 4px; }
+.ai-head b { color: var(--ia); font-weight: 650; font-size: 12.5px; }
+.ai-head .link { margin-left: auto; }
+.ai ul { margin: 4px 0 4px; padding-left: 18px; }
+.ai li { margin: 3px 0; }
+.ai p { margin: 7px 0 0; }
+.ai p b, .ai .vale b { color: var(--text); }
+.ai .panorama { margin: 4px 0 6px; font-size: 14px; }
+.ai .stale { font-size: 12px; color: var(--imp4); margin: 2px 0 6px; }
+.ai .vale { margin-top: 8px; }
+.ai .vale ol { margin: 4px 0 0; padding-left: 20px; }
+.ai .vale a { color: var(--accent); text-decoration: none; }
+.ai .vale a:hover { text-decoration: underline; }
+.ai.loading { color: var(--muted); display: flex; gap: 8px; align-items: center; }
+.ai.loading .spark { display: inline-block; animation: pulse 1.1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; transform: scale(.8); } }
+.ai.error { color: var(--seguranca); }
+.day-ai { margin: 4px 0 14px; max-width: 1500px; }
+.relwrap .ai { margin: 2px 0 10px; }
+.repo .ai { margin-top: 10px; }
+.repo .ai-btn { margin-left: auto; }
+.card {
+  position: relative; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px;
+  background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--imp3);
+  border-radius: 10px; padding: 12px 14px 11px 16px; margin: 8px 0; box-shadow: var(--shadow);
+}
+.card.imp5 { border-left-color: var(--imp5); }
+.card.imp4 { border-left-color: var(--imp4); }
+.card.low { opacity: .62; }
+.card.read { background: transparent; box-shadow: none; }
+.card.read .title { font-weight: 500; color: var(--muted); }
+.card.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
+.card .title {
+  font-weight: 650; font-size: 15px; text-decoration: none; line-height: 1.35;
+}
+.card .title:hover { color: var(--accent); }
+.card.unread .title::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); margin: 0 8px 2px 0; vertical-align: middle;
+}
+.sum { grid-column: 1; margin: 2px 0 0; color: var(--text); opacity: .86; }
+.card.read .sum { opacity: .6; }
+.meta { grid-column: 1; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.meta a { color: var(--muted); }
+.meta a:hover { color: var(--accent); }
+.tag { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 10px; border: 1px solid currentColor; }
+.tag.ia { color: var(--ia); } .tag.seguranca { color: var(--seguranca); } .tag.software { color: var(--software); }
+.hot { color: var(--imp5); font-weight: 600; }
+.actions { grid-column: 2; grid-row: 1 / span 3; display: flex; flex-direction: column; gap: 4px; align-items: center; }
+.actions button {
+  all: unset; cursor: pointer; width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center;
+  color: var(--faint); font-size: 15px;
+}
+.actions button:hover { background: var(--panel-2); color: var(--text); }
+.actions .star.on { color: var(--imp4); }
+.card:not(:hover) .actions button.mark { visibility: hidden; }
+
+.rel {
+  display: flex; align-items: center; gap: 10px; padding: 7px 12px; margin: 4px 0;
+  border: 1px dashed var(--line); border-radius: 9px; font-size: 13px;
+}
+.rel.unread { border-style: solid; background: var(--panel); }
+.rel .ico { color: var(--release); }
+.rel a { text-decoration: none; font-weight: 600; }
+.rel a:hover { color: var(--accent); }
+.rel .when { margin-left: auto; color: var(--faint); font-size: 12px; white-space: nowrap; }
+.rel a { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.repo { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin: 10px 0; }
+.repo h3 { margin: 0 0 6px; font-size: 15px; display: flex; gap: 8px; align-items: baseline; }
+.repo h3 small { color: var(--faint); font-weight: 400; font-size: 12px; }
+.repo .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.repo .tags a {
+  font: 12px ui-monospace, monospace; text-decoration: none; padding: 2px 8px; border-radius: 6px;
+  background: var(--panel-2); color: var(--muted);
+}
+.repo .tags a.first { color: var(--release); font-weight: 600; }
+.repo .tags a:hover { color: var(--accent); }
+.empty { color: var(--muted); text-align: center; padding: 80px 0; }
+.empty b { display: block; font-size: 16px; color: var(--text); margin-bottom: 4px; }
+@media (max-width: 760px) {
+  .side { display: none; }
+  main { margin-left: 0; }
+}
+</style>
+</head>
+<body>
+<aside class="side">
+  <div class="brand"><img src="/icon.svg" alt=""> Radar IA</div>
+  <nav id="nav"></nav>
+  <div class="side-foot">
+    <label>Notificações no desktop
+      <select id="notify">
+        <option value="todas">Todas as novidades</option>
+        <option value="destaques">Só destaques e releases</option>
+        <option value="desligadas">Desligadas</option>
+      </select>
+    </label>
+    <label>Período
+      <select id="days">
+        <option value="14">Últimos 14 dias</option>
+        <option value="90">Últimos 90 dias</option>
+      </select>
+    </label>
+    <div id="status"></div>
+    <div class="keys"><kbd>j</kbd>/<kbd>k</kbd> navegar · <kbd>o</kbd> abrir · <kbd>s</kbd> favoritar · <kbd>m</kbd> lida · <kbd>i</kbd> resumir · <kbd>/</kbd> buscar</div>
+  </div>
+</aside>
+<main>
+  <div class="top">
+    <h1 id="viewTitle">Tudo</h1>
+    <input id="q" type="search" placeholder="Buscar notícias…  ( / )" autocomplete="off">
+    <label class="chk"><input type="checkbox" id="unreadOnly"> Só não lidas</label>
+    <button class="btn pill" id="newPill" hidden title="Mostrar as notícias que chegaram enquanto você lia"></button>
+    <span class="spacer"></span>
+    <button class="btn" id="fetchBtn" title="Busca as fontes agora (também avisa no WhatsApp)">↻ Buscar agora</button>
+    <button class="btn" id="readAllBtn">✓ Marcar como lidas</button>
+  </div>
+  <section id="list"></section>
+</main>
+
+<script>
+"use strict";
+const VIEWS = [
+  { id: "tudo",      label: "Tudo",       ico: "◉" },
+  { id: "destaques", label: "Destaques",  ico: "🔥" },
+  { sep: true },
+  { id: "ia",        label: "IA",         ico: "🤖" },
+  { id: "seguranca", label: "Segurança",  ico: "🔒" },
+  { id: "software",  label: "Software",   ico: "💻" },
+  { id: "releases",  label: "Releases",   ico: "📦" },
+  { id: "modelos",   label: "Modelos novos", ico: "🆕" },
+  { sep: true },
+  { id: "favoritos", label: "Favoritos",  ico: "★" },
+];
+const CAT_LABEL = { ia: "IA", seguranca: "Segurança", software: "Software" };
+const WEEKDAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+
+const S = {
+  aiState: {}, aiOpen: new Set(), daysAi: {},
+  items: [], status: {}, settings: {}, view: localStorage.getItem("view") || "tudo",
+  q: "", unreadOnly: localStorage.getItem("unreadOnly") === "1",
+  days: localStorage.getItem("days") || "14", sel: null, loadedOnce: false,
+};
+
+// ---------- utilidades ----------
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) n.append(c.nodeType ? c : document.createTextNode(c));
+  return n;
+}
+const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : null);
+const pad = (n) => String(n).padStart(2, "0");
+function dayKey(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+function dayLabel(key) {
+  const today = dayKey(new Date());
+  const y = new Date(); y.setDate(y.getDate() - 1);
+  if (key === today) return "Hoje";
+  if (key === dayKey(y)) return "Ontem";
+  const [Y, M, D] = key.split("-").map(Number);
+  const d = new Date(Y, M - 1, D);
+  return `${WEEKDAYS[d.getDay()]}, ${pad(D)}/${pad(M)}`;
+}
+function ago(iso) {
+  if (!iso) return "";
+  const d = new Date(iso), s = (Date.now() - d) / 1000;
+  if (s < 60) return "agora";
+  if (s < 3600) return `há ${Math.floor(s / 60)} min`;
+  if (s < 86400) return `há ${Math.floor(s / 3600)} h`;
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+async function api(path, body) {
+  const opt = body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Radar": "1" }, body: JSON.stringify(body),
+  };
+  const r = await fetch(path, opt);
+  if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+  return r.json();
+}
+
+// ---------- dados ----------
+// Atualização automática (background) não redesenha a lista à toa: se nada mudou, não mexe;
+// se você está lendo (rolou a página ou selecionou texto), guarda e mostra "↑ N novidades".
+function userBusy() {
+  if (document.hidden) return false;
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed && document.getElementById("list").contains(sel.anchorNode)) return true;
+  return window.scrollY > 120;
+}
+function renderPill() {
+  const b = document.getElementById("newPill");
+  const n = S.pendingNew || 0;
+  b.hidden = !S.pending || !n;
+  b.textContent = `↑ ${n} ${n === 1 ? "novidade" : "novidades"}`;
+}
+function applyPending() {
+  if (S.pending && !userBusy()) { S.pending = false; load(); }
+}
+async function load(opts = {}) {
+  try {
+    const d = await api(`/api/items?days=${S.days}`);
+    if (S.uiVersion && d.ui_version !== S.uiVersion) { location.reload(); return; }  // interface atualizada
+    S.uiVersion = d.ui_version;
+    S.status = d.status;
+    const sig = JSON.stringify([d.items, d.settings, d.days_ai]);
+    if (S.loadedOnce && sig === S.sig) { renderStatus(); return; }        // nada mudou
+    if (opts.background && S.loadedOnce && userBusy()) {
+      const have = new Set(S.items.map((it) => it.id));
+      S.pending = true;
+      S.pendingNew = d.items.filter((it) => !have.has(it.id)).length;
+      renderStatus(); renderPill(); return;
+    }
+    S.items = d.items; S.settings = d.settings; S.loadedOnce = true; S.sig = sig;
+    S.daysAi = d.days_ai || {};
+    S.pending = false; S.pendingNew = 0;
+    document.getElementById("notify").value = S.settings.notify_mode || "todas";
+    render(); renderPill();
+  } catch (e) {
+    document.getElementById("status").replaceChildren(el("span", { class: "warn", text: "Servidor fora do ar: " + e.message }));
+  }
+}
+
+function matchesView(it, view) {
+  switch (view) {
+    case "tudo": return true;
+    case "destaques": return it.kind === "article" && (it.importancia || 0) >= 4;
+    case "releases": return it.kind === "release";
+    case "modelos": return !!it.launch;
+    case "favoritos": return !!it.starred;
+    default: return it.kind === "article" && it.categoria === view;
+  }
+}
+function matchesQuery(it) {
+  if (!S.q) return true;
+  const hay = [it.titulo_pt, it.title, it.resumo, it.label, it.repo_name, it.descricao].join(" ").toLowerCase();
+  return S.q.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
+}
+function visible(view = S.view) {
+  return S.items.filter((it) => matchesView(it, view) && matchesQuery(it) && (!S.unreadOnly || !it.read));
+}
+function readIds(it) { return [it.id, ...(it.also || []).map((a) => a.id)]; }
+
+async function setRead(items, read = true) {
+  const ids = items.flatMap(readIds);
+  items.forEach((it) => (it.read = read ? 1 : 0));
+  render();
+  await api("/api/read", { ids, read }).catch(console.error);
+}
+async function toggleStar(it) {
+  it.starred = it.starred ? 0 : 1;
+  render();
+  await api("/api/star", { id: it.id, starred: !!it.starred }).catch(console.error);
+}
+function openItem(it) {
+  const u = safeUrl(it.url);
+  if (u) window.open(u, "_blank", "noopener");
+  if (!it.read) setRead([it]);
+}
+
+// ---------- render ----------
+function renderNav() {
+  const nav = document.getElementById("nav");
+  nav.replaceChildren(...VIEWS.map((v) => {
+    if (v.sep) return el("div", { class: "sep" });
+    const unread = S.items.filter((it) => matchesView(it, v.id) && !it.read).length;
+    return el("button", {
+      "aria-current": String(S.view === v.id),
+      onclick: () => { S.view = v.id; localStorage.setItem("view", v.id); S.sel = null; render(); window.scrollTo(0, 0); },
+    }, el("span", { class: "ico", text: v.ico }), v.label,
+       el("span", { class: "count", text: unread || "" }));
+  }));
+  const total = S.items.filter((it) => !it.read).length;
+  document.title = total ? `(${total}) Radar IA` : "Radar IA";
+}
+
+// ---------- IA sob demanda ----------
+async function runAi(key, path, body, onOk) {
+  S.aiState[key] = { loading: true }; S.aiOpen.add(key); render();
+  try {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Radar": "1" }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    onOk(d.ai);
+    delete S.aiState[key];
+  } catch (e) {
+    S.aiState[key] = { error: e.message };
+  }
+  render();
+}
+function toggleAi(it, force = false) {
+  const st = S.aiState[it.id];
+  if (st?.loading) return;
+  if (!force && it.ai && !st?.error) {
+    S.aiOpen.has(it.id) ? S.aiOpen.delete(it.id) : S.aiOpen.add(it.id);
+    render(); return;
+  }
+  const id = it.id;
+  runAi(id, "/api/ai/item", { id, force }, (data) => {
+    it.ai = data;
+    const cur = S.items.find((x) => x.id === id);
+    if (cur) cur.ai = data;
+  });
+}
+function toggleDay(day, force = false) {
+  const key = `day:${day}`, st = S.aiState[key];
+  if (st?.loading) return;
+  if (!force && S.daysAi[day] && !st?.error) {
+    S.aiOpen.has(key) ? S.aiOpen.delete(key) : S.aiOpen.add(key);
+    render(); return;
+  }
+  runAi(key, "/api/ai/day", { day, force }, (data) => { S.daysAi[day] = data; });
+}
+function aiButton(it, label) {
+  const st = S.aiState[it.id] || {}, open = S.aiOpen.has(it.id);
+  return el("button", { class: "ai-btn", title: "Resumir com a IA local (i)",
+    onclick: (e) => { e.stopPropagation(); toggleAi(it); } },
+    st.loading ? "✨ Resumindo…" : it.ai ? (open ? "✨ Ocultar resumo" : "✨ Ver resumo") : label);
+}
+function itemAiPanel(it) {
+  const st = S.aiState[it.id] || {};
+  if (!st.loading && !st.error && !(it.ai && S.aiOpen.has(it.id))) return null;
+  const redo = (e) => { e.stopPropagation(); toggleAi(it, true); };
+  if (st.loading) return el("div", { class: "ai loading" }, el("span", { class: "spark", text: "✨" }),
+    it.kind === "release" ? "Lendo as notas da versão…" : "Lendo o artigo e resumindo… leva alguns segundos");
+  if (st.error) return el("div", { class: "ai error" }, `Não deu para resumir: ${st.error}. `,
+    el("button", { class: "link", text: "Tentar de novo", onclick: redo }));
+  const a = it.ai;
+  return el("div", { class: "ai", onclick: (e) => e.stopPropagation() },
+    el("div", { class: "ai-head" }, el("b", { text: "✨ Resumo da IA" }), el("span", { text: `${a.origem} · ${a.modelo}` }),
+      el("button", { class: "link", text: "↻ Refazer", title: "Gerar o resumo de novo", onclick: redo })),
+    el("ul", {}, (a.pontos || []).map((p) => el("li", { text: p }))),
+    a.por_que_importa ? el("p", {}, el("b", { text: it.kind === "release" ? "Vale atualizar? " : "Por que importa: " }), a.por_que_importa) : null,
+    a.comunidade ? el("p", {}, el("b", { text: "No Hacker News: " }), a.comunidade) : null,
+  );
+}
+function dayHeader(day) {
+  const key = `day:${day}`, st = S.aiState[key] || {}, has = !!S.daysAi[day], open = S.aiOpen.has(key);
+  return el("div", { class: "day" }, el("span", { text: dayLabel(day) }), el("span", { class: "line" }),
+    el("button", { class: "ai-btn", title: "Panorama do dia escrito pela IA local", onclick: () => toggleDay(day) },
+      st.loading ? "✨ Resumindo o dia…" : has ? (open ? "✨ Ocultar resumo do dia" : "✨ Ver resumo do dia") : "✨ Resumo do dia"));
+}
+function dayPanel(day) {
+  const key = `day:${day}`, st = S.aiState[key] || {}, a = S.daysAi[day];
+  if (!st.loading && !st.error && !(a && S.aiOpen.has(key))) return null;
+  const redo = () => toggleDay(day, true);
+  if (st.loading) return el("div", { class: "ai day-ai loading" }, el("span", { class: "spark", text: "✨" }),
+    "Lendo as notícias do dia e escrevendo o resumo…");
+  if (st.error) return el("div", { class: "ai day-ai error" }, `Não deu para resumir: ${st.error}. `,
+    el("button", { class: "link", text: "Tentar de novo", onclick: redo }));
+  const byId = new Map(S.items.map((it) => [it.id, it]));
+  const vale = (a.vale_ler || []).map((id) => byId.get(id)).filter(Boolean);
+  return el("div", { class: "ai day-ai" },
+    el("div", { class: "ai-head" }, el("b", { text: "✨ Resumo do dia" }), el("span", { text: `${a.total} notícias · ${a.modelo}` }),
+      el("button", { class: "link", text: "↻ Refazer", onclick: redo })),
+    a.novas ? el("div", { class: "stale" }, `Chegaram ${a.novas} notícia(s) depois deste resumo. `,
+      el("button", { class: "link", text: "Atualizar", onclick: redo })) : null,
+    el("p", { class: "panorama", text: a.panorama }),
+    el("ul", {}, (a.pontos || []).map((p) => el("li", { text: p }))),
+    vale.length ? el("div", { class: "vale" }, el("b", { text: "Vale ler:" }),
+      el("ol", {}, vale.map((it) => el("li", {}, el("a", { href: safeUrl(it.url), target: "_blank", rel: "noopener",
+        onclick: (e) => { e.preventDefault(); openItem(it); }, text: it.titulo_pt || it.title }))))) : null,
+  );
+}
+
+// ---------- cards ----------
+function articleCard(it) {
+  const imp = it.importancia || 0;
+  const cls = ["card", it.read ? "read" : "unread", imp >= 5 ? "imp5" : imp >= 4 ? "imp4" : "",
+               imp && imp <= 2 ? "low" : "", S.sel === it.id ? "sel" : ""].join(" ");
+  const url = safeUrl(it.url);
+  const title = el("a", {
+    class: "title", href: url, target: "_blank", rel: "noopener",
+    title: it.titulo_pt && it.titulo_pt !== it.title ? `Original: ${it.title}` : null,
+    onclick: (e) => { e.preventDefault(); openItem(it); },
+  }, it.titulo_pt || it.title);
+  const meta = el("div", { class: "meta" },
+    imp >= 4 ? el("span", { class: "hot", text: "🔥 destaque" }) : null,
+    el("span", { class: `tag ${it.categoria}`, text: CAT_LABEL[it.categoria] || it.categoria }),
+    el("span", { text: it.label }),
+    it.pts != null ? el("a", { href: `https://news.ycombinator.com/item?id=${encodeURIComponent(it.key)}`, target: "_blank", rel: "noopener", text: `▲ ${it.pts} · comentários` }) : null,
+    it.source.startsWith("reddit:") && it.extra ? el("span", { text: `▲ ${it.extra.replace(" pts", "")}` }) : null,
+    el("span", { title: new Date(it.seen_at).toLocaleString("pt-BR"), text: ago(it.published || it.seen_at) }),
+    (it.also || []).length ? el("span", {}, "também em: ",
+      ...it.also.map((a, i) => [i ? ", " : "", el("a", { href: safeUrl(a.url), target: "_blank", rel: "noopener", text: a.label })])) : null,
+    aiButton(it, "✨ Resumir"),
+  );
+  return el("article", { class: cls, "data-id": it.id, onclick: () => { S.sel = it.id; markSel(); } },
+    title,
+    it.resumo ? el("p", { class: "sum", text: it.resumo }) : (it.descricao ? el("p", { class: "sum", text: it.descricao }) : null),
+    meta,
+    el("div", { class: "actions" },
+      el("button", { class: `star ${it.starred ? "on" : ""}`, title: "Favoritar (s)", text: it.starred ? "★" : "☆",
+        onclick: (e) => { e.stopPropagation(); toggleStar(it); } }),
+      el("button", { class: "mark", title: it.read ? "Marcar como não lida (m)" : "Marcar como lida (m)", text: it.read ? "↺" : "✓",
+        onclick: (e) => { e.stopPropagation(); setRead([it], !it.read); } })),
+    itemAiPanel(it),
+  );
+}
+
+function releaseRow(it) {
+  const row = el("div", { class: `rel ${it.read ? "" : "unread"} ${S.sel === it.id ? "card sel" : ""}`.trim(), "data-id": it.id },
+    el("span", { class: "ico", text: "📦" }),
+    el("a", { href: safeUrl(it.url), target: "_blank", rel: "noopener", onclick: (e) => { e.preventDefault(); openItem(it); } },
+      `${it.repo_name} ${it.tag}`),
+    aiButton(it, "✨ O que mudou"),
+    el("span", { class: "when", text: ago(it.published || it.seen_at) }),
+    el("span", { class: "actions", style: "flex-direction:row" },
+      el("button", { class: `star ${it.starred ? "on" : ""}`, text: it.starred ? "★" : "☆", title: "Favoritar",
+        onclick: () => toggleStar(it) })),
+  );
+  return el("div", { class: "relwrap" }, row, itemAiPanel(it));
+}
+
+function renderReleases(items) {
+  const byRepo = new Map();
+  for (const it of items) {
+    if (!byRepo.has(it.repo)) byRepo.set(it.repo, []);
+    byRepo.get(it.repo).push(it);
+  }
+  const repos = [...byRepo.values()].map((l) => l.sort((a, b) => (b.published || b.seen_at).localeCompare(a.published || a.seen_at)))
+    .sort((a, b) => (b[0].published || b[0].seen_at).localeCompare(a[0].published || a[0].seen_at));
+  return repos.map((l) => el("div", { class: "repo" },
+    el("h3", {}, el("span", { text: l[0].repo_name }), el("small", { text: `${l[0].repo} · última ${ago(l[0].published || l[0].seen_at)}` }),
+      aiButton(l[0], `✨ O que mudou na ${l[0].tag}`)),
+    el("div", { class: "tags" }, l.map((it, i) => el("a", {
+      class: i === 0 ? "first" : "", href: safeUrl(it.url), target: "_blank", rel: "noopener", text: it.tag,
+      onclick: (e) => { e.preventDefault(); openItem(it); },
+    }))),
+    itemAiPanel(l[0]),
+  ));
+}
+
+const CARD_MIN = 520, COL_GAP = 14, MAX_COLS = 6;
+function colCount() {
+  const list = document.getElementById("list");
+  const w = list.clientWidth - 56;                      // tira o padding lateral
+  return Math.max(1, Math.min(MAX_COLS, Math.floor((w + COL_GAP) / (CARD_MIN + COL_GAP))));
+}
+function masonry(nodes, n) {
+  if (n <= 1) return nodes;
+  const cols = Array.from({ length: n }, () => el("div", { class: "mcol" }));
+  nodes.forEach((node, i) => cols[i % n].append(node));  // ordem de importância segue da esquerda p/ direita
+  return [el("div", { class: "masonry" }, cols)];
+}
+
+function renderList() {
+  const list = document.getElementById("list");
+  const items = visible();
+  document.getElementById("viewTitle").textContent = VIEWS.find((v) => v.id === S.view)?.label || "Tudo";
+  if (!items.length) {
+    list.replaceChildren(el("div", { class: "empty" },
+      el("b", { text: S.loadedOnce ? (S.q ? "Nada encontrado" : "Tudo em dia") : "Carregando…" }),
+      S.loadedOnce ? (S.q ? "Tente outras palavras." : "Nenhuma notícia por aqui no momento.") : ""));
+    return;
+  }
+  S.order = [];
+  S.cols = colCount();
+  if (S.view === "releases") { list.replaceChildren(el("div", { class: "repos" }, renderReleases(items))); return; }
+
+  const groups = new Map();
+  for (const it of items) {
+    const k = it.day || dayKey(new Date(it.seen_at));
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(it);
+  }
+  const out = [];
+  for (const [k, l] of [...groups].sort((a, b) => b[0].localeCompare(a[0]))) {
+    out.push(dayHeader(k));
+    const panel = dayPanel(k);
+    if (panel) out.push(panel);
+    const arts = l.filter((it) => it.kind === "article")
+      .sort((a, b) => (b.importancia || 0) - (a.importancia || 0) || (b.pts || 0) - (a.pts || 0) || b.seen_at.localeCompare(a.seen_at));
+    const rels = l.filter((it) => it.kind === "release");
+    S.order.push(...arts.map((it) => it.id), ...rels.map((it) => it.id));
+    out.push(...masonry(arts.map(articleCard), S.cols));
+    if (rels.length) out.push(el("div", { class: "rels" }, rels.map(releaseRow)));
+  }
+  list.replaceChildren(...out);
+}
+
+function renderStatus() {
+  const st = S.status || {};
+  const parts = [];
+  if (st.fetching) parts.push("buscando fontes…");
+  if (st.last_cycle) parts.push(`atualizado ${ago(st.last_cycle)}`);
+  if (st.pending) parts.push(`${st.pending} aguardando resumo`);
+  const box = document.getElementById("status");
+  box.replaceChildren(parts.join(" · "));
+  if (st.gpu_ok === false) box.append(el("div", { class: "warn", text: "GPU indisponível: resumos pausados" }));
+  if (st.error) box.append(el("div", { class: "warn", text: st.error }));
+  const fb = document.getElementById("fetchBtn");
+  fb.disabled = !!st.fetching;
+  fb.textContent = st.fetching ? "↻ Buscando…" : "↻ Buscar agora";
+}
+
+function render() { renderNav(); renderList(); renderStatus(); }
+
+function markSel() {
+  document.querySelectorAll(".sel").forEach((n) => n.classList.remove("sel"));
+  const n = S.sel && document.querySelector(`[data-id="${CSS.escape(S.sel)}"]`);
+  if (n) { n.classList.add("sel"); n.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+}
+
+// ---------- eventos ----------
+document.getElementById("q").addEventListener("input", (e) => { S.q = e.target.value.trim(); renderList(); });
+const unreadBox = document.getElementById("unreadOnly");
+unreadBox.checked = S.unreadOnly;
+unreadBox.addEventListener("change", (e) => { S.unreadOnly = e.target.checked; localStorage.setItem("unreadOnly", S.unreadOnly ? "1" : "0"); render(); });
+document.getElementById("days").value = S.days;
+document.getElementById("days").addEventListener("change", (e) => { S.days = e.target.value; localStorage.setItem("days", S.days); load(); });
+document.getElementById("notify").addEventListener("change", (e) => api("/api/settings", { notify_mode: e.target.value }).catch(console.error));
+document.getElementById("readAllBtn").addEventListener("click", () => setRead(visible().filter((it) => !it.read)));
+document.getElementById("fetchBtn").addEventListener("click", async () => {
+  S.status.fetching = true; renderStatus();
+  await api("/api/fetch", {}).catch(console.error);
+  const poll = setInterval(async () => { await load(); if (!S.status.fetching) clearInterval(poll); }, 3000);
+});
+
+document.addEventListener("keydown", (e) => {
+  const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName);
+  if (e.key === "Escape") { const q = document.getElementById("q"); q.value = ""; S.q = ""; q.blur(); renderList(); return; }
+  if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+  const items = S.view === "releases" ? [] : (S.order || []);
+  const cur = S.items.find((it) => it.id === S.sel);
+  const i = items.indexOf(S.sel);
+  switch (e.key) {
+    case "/": e.preventDefault(); document.getElementById("q").focus(); break;
+    case "j": S.sel = items[Math.min(i + 1, items.length - 1)] ?? S.sel; markSel(); break;
+    case "k": S.sel = items[Math.max(i - 1, 0)] ?? S.sel; markSel(); break;
+    case "o": case "Enter": if (cur) openItem(cur); break;
+    case "s": if (cur) toggleStar(cur); markSel(); break;
+    case "m": if (cur) setRead([cur], !cur.read); markSel(); break;
+    case "u": unreadBox.click(); break;
+    case "r": load(); break;
+    case "i": if (cur) toggleAi(cur); break;
+  }
+});
+
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (colCount() !== S.cols) renderList(); }, 120);
+});
+document.getElementById("newPill").addEventListener("click", () => {
+  window.scrollTo(0, 0); window.getSelection()?.removeAllRanges(); S.pending = false; load();
+});
+let scrollQueued = false;
+window.addEventListener("scroll", () => {
+  if (!S.pending || scrollQueued) return;
+  scrollQueued = true;
+  requestAnimationFrame(() => { scrollQueued = false; applyPending(); });
+}, { passive: true });
+document.addEventListener("selectionchange", () => { if (S.pending) applyPending(); });
+document.addEventListener("visibilitychange", () => { if (S.pending) applyPending(); });
+load();
+setInterval(() => load({ background: true }), 30000);
+setInterval(renderStatus, 30000);
+</script>
+</body>
+</html>

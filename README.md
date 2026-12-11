@@ -1,0 +1,84 @@
+# Radar IA
+
+Real-time AI and software news on a Linux desktop: alerts on WhatsApp, desktop
+notifications, and a local reader app with on-demand summaries from a local LLM.
+
+## How it fits together
+
+```
+                 ┌──────────────────────────── OpenClaw gateway ───────────────────────────┐
+                 │  every 15 min: ai_news_watch.py ──► WhatsApp alerts                      │
+                 │  daily 08:00:  ai_news_digest.py ──► WhatsApp digest                      │
+                 └─────────────────────────────────────────────────────────────────────────┘
+                                     │ items.jsonl / state.json
+                                     ▼
+ radar-ia.service ── radar_app.py (127.0.0.1:18795) ── radar.html (reader UI)
+                        │   ├─ radar.db (90-day archive, stars, AI summaries)
+                        │   ├─ Ollama (gemma4) for PT-BR titles and summaries, GPU only
+                        │   └─ KDE notifications over D-Bus
+                        ▼
+              electron/ ── "Radar IA" desktop app: window, tray, unread badge, autostart
+```
+
+| Path                    | What it is                                                                 |
+| ----------------------- | -------------------------------------------------------------------------- |
+| `ai_news_watch.py`      | Polls ~60 sources (lab blogs, GitHub releases, HN, Hugging Face, OpenRouter, news sites) and prints WhatsApp alerts. |
+| `ai_news_digest.py`     | Daily digest; owns the shared LLM enrichment cache.                        |
+| `radar_app.py`          | Local server: archive, enrichment loop, desktop notifications, JSON API.   |
+| `radar_ai.py`           | On-demand article, release and daily summaries.                            |
+| `radar.html`            | Reader UI (vanilla JS), served by `radar_app.py`.                          |
+| `whatsapp_watchdog.py`  | Restarts the gateway when WhatsApp gets stuck in a terminal disconnect.    |
+| `reddit-setup.sh`       | Wizard for Reddit API credentials (optional; Reddit is skipped without them). |
+| `electron/`             | Desktop shell in TypeScript (see below).                                   |
+| `deploy/`               | systemd units, AppArmor profile, menu entry template and `install.sh`.     |
+
+## Install
+
+The repo must live at `~/.openclaw/news-watch` (the systemd units and OpenClaw jobs point there).
+
+```sh
+./deploy/install.sh
+```
+
+It installs the systemd user units, builds the desktop app into `~/.local/opt/radar-ia`,
+and adds the menu entry. On Ubuntu 24.04+ it also prints a one-time `sudo` command that
+installs an AppArmor profile, so Electron can keep Chromium's sandbox enabled.
+
+Requirements: Python 3 (tested on 3.14), Node.js 24, KDE Plasma (other desktops work without the
+notification extras), Ollama with `gemma4:e4b` on an NVIDIA GPU, and the OpenClaw gateway.
+
+## Desktop app (`electron/`)
+
+A thin shell over the local server; the server stays the single source of truth.
+
+```
+src/
+  main.ts            composition root: builds the object graph, wires Electron events
+  config.ts          immutable app configuration
+  core/              pure logic, no Electron imports
+    ports.ts         interfaces: RadarBackend, ServiceManager, Autostart, WindowStateStore, UnreadSink
+    navigation.ts    which URLs stay in the window, which open in the browser
+    unread.ts        unread count parsing and fan-out to every sink
+    cli.ts           command-line options
+  infra/             concrete adapters behind the ports
+  ui/                Electron-facing classes: RadarApp, MainWindow, TrayController, AppBadge
+  selftest.ts        offscreen end-to-end check
+```
+
+Design rules: UI classes depend on the interfaces in `core/ports.ts`, never on `infra/`;
+every external effect (HTTP, systemd, filesystem, clock) is injected, so the logic is unit
+tested without Electron; user-facing copy lives only in `ui/strings.ts` (pt-BR, matching
+the reader UI).
+
+```sh
+cd electron
+npm ci
+npm run check      # prettier + eslint (strict, type-checked) + unit tests
+npm start          # run from source
+npm run selftest   # offscreen check: loads the Radar, screenshots it, verifies link routing
+npm run dist       # check + build into dist/linux-unpacked
+```
+
+Links from news cards always open in the default browser; the window never navigates away
+from the local server, and the page gets no Electron or Node.js access (context isolation,
+sandbox, all permission requests denied).

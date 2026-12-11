@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Radar IA
+Comment=Notícias de IA e software em tempo real
+Exec=@BIN@
+Icon=radar-ia
+Terminal=false
+Categories=Network;News;
+StartupWMClass=@WMCLASS@
+X-GNOME-UsesNotifications=true

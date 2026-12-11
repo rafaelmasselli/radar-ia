@@ -1,0 +1,22 @@
+# Runtime data: generated locally, personal, never versioned
+items.jsonl
+state.json
+state.json.*
+radar.db
+radar.db-*
+*.log
+.lock
+.watchdog-last-restart
+__pycache__/
+*.pyc
+
+# Credentials
+reddit.env
+.reddit-token.json
+*.env
+
+# Electron build output
+electron/node_modules/
+electron/out/
+electron/dist/
+electron/selftest.png

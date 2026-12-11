@@ -1,0 +1,648 @@
+#!/usr/bin/env python3
+"""Radar IA — central local das notícias de IA e software.
+
+Servidor HTTP só em 127.0.0.1 (porta 18795), rodando como serviço do systemd
+do usuário. Em segundo plano, a cada minuto:
+
+  1. copia o histórico do ai_news_watch.py (items.jsonl, 14 dias) para o
+     arquivo próprio do app (radar.db, 90 dias; favoritos ficam para sempre);
+  2. pede ao LLM título e resumo em PT-BR do que ainda não tem (mesmo cache
+     do digest das 8h, então o texto é igual nos dois);
+  3. manda notificação no desktop (KDE) das novidades, com botão "Abrir".
+
+A interface é o radar.html, aberto pelo app desktop em Electron (electron/,
+atalho "Radar IA" no menu) ou em qualquer navegador em http://127.0.0.1:18795.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import html
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+HERE = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("ai_news_digest", HERE / "ai_news_digest.py")
+digest = importlib.util.module_from_spec(_spec)
+sys.modules["ai_news_digest"] = digest
+_spec.loader.exec_module(digest)
+watch = digest.watch
+_spec_ai = importlib.util.spec_from_file_location("radar_ai", HERE / "radar_ai.py")
+radar_ai = importlib.util.module_from_spec(_spec_ai)
+sys.modules["radar_ai"] = radar_ai
+_spec_ai.loader.exec_module(radar_ai)
+
+HOST = "127.0.0.1"
+PORT = int(os.environ.get("RADAR_PORT", "18795"))
+APP_URL = f"http://{HOST}:{PORT}/"
+HTML_FILE = HERE / "radar.html"
+ICON_FILE = Path.home() / ".local/share/icons/hicolor/scalable/apps/radar-ia.svg"
+LOOP_SECONDS = 60
+ARCHIVE_DAYS = 90
+DUP_WINDOW = timedelta(days=3)
+ALERT_JOB_ID = "634ca7b3-50e3-406c-823e-6b21cc12354e"   # job "ai-news-alertas" do OpenClaw
+NODE_DIR = Path.home() / ".nvm/versions/node/v24.24.0"
+OPENCLAW = [str(NODE_DIR / "bin/node"), str(NODE_DIR / "lib/node_modules/openclaw/openclaw.mjs")]
+NOTIFY_MODES = {"todas", "destaques", "desligadas"}
+
+wake = threading.Event()
+status_lock = threading.Lock()
+STATUS: dict = {"last_cycle": None, "gpu_ok": None, "pending": 0, "error": None, "fetching": False}
+
+
+def log(msg: str) -> None:
+    watch.log(f"radar {msg}")
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# ---------------------------------------------------------------------------
+# Banco
+# ---------------------------------------------------------------------------
+
+def db():
+    con = digest.db_connect()
+    con.executescript("""
+        CREATE TABLE IF NOT EXISTS items (
+            id TEXT PRIMARY KEY, source TEXT NOT NULL, label TEXT, key TEXT,
+            title TEXT, url TEXT, published TEXT, seen_at TEXT NOT NULL, extra TEXT,
+            read INTEGER NOT NULL DEFAULT 0, starred INTEGER NOT NULL DEFAULT 0);
+        CREATE INDEX IF NOT EXISTS items_seen ON items(seen_at);
+        CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
+        CREATE TABLE IF NOT EXISTS ai_summary (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at TEXT);
+    """)
+    return con
+
+
+def get_setting(con, k: str, default: str | None = None) -> str | None:
+    row = con.execute("SELECT v FROM settings WHERE k=?", (k,)).fetchone()
+    return row["v"] if row else default
+
+
+def set_setting(con, k: str, v: str) -> None:
+    with con:
+        con.execute("INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, v))
+
+
+def sync_history(con) -> None:
+    rows = watch.load_history()
+    with con:
+        con.executemany(
+            """INSERT OR IGNORE INTO items (id, source, label, key, title, url, published, seen_at, extra)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            [(digest.item_id(r), r["source"], r.get("label"), r["key"], r.get("title"), r.get("url"),
+              r.get("published"), r["seen_at"], r.get("extra") or "") for r in rows])
+        cutoff = (utcnow() - timedelta(days=ARCHIVE_DAYS)).isoformat(timespec="seconds")
+        con.execute("DELETE FROM items WHERE seen_at < ? AND starred = 0", (cutoff,))
+        con.execute("DELETE FROM enrich WHERE id NOT IN (SELECT id FROM items) AND updated_at < ?", (cutoff,))
+
+
+# ---------------------------------------------------------------------------
+# Ciclo em segundo plano
+# ---------------------------------------------------------------------------
+
+def pending_articles(con) -> list[dict]:
+    rows = con.execute(f"""
+        SELECT i.* FROM items i LEFT JOIN enrich e ON e.id = i.id
+        WHERE i.source NOT LIKE 'gh:%' AND e.titulo_pt IS NULL
+          AND COALESCE(e.attempts, 0) < {digest.MAX_ATTEMPTS}
+        ORDER BY i.seen_at DESC LIMIT 60""").fetchall()
+    return [dict(r) for r in rows]
+
+
+def cycle() -> None:
+    con = db()
+    try:
+        sync_history(con)
+        todo = pending_articles(con)
+        if todo:
+            digest.enrich_cached(todo)
+        left = len(pending_articles(con))
+        gpu = digest.gpu_ok() if left else True
+        with status_lock:
+            STATUS.update(pending=left, gpu_ok=gpu)
+        notify_new(con)
+        with status_lock:
+            STATUS.update(last_cycle=utcnow().isoformat(timespec="seconds"), error=None)
+    finally:
+        con.close()
+
+
+def loop() -> None:
+    while True:
+        try:
+            cycle()
+        except Exception as exc:  # noqa: BLE001 — o servidor não pode cair por isso
+            log(f"ERROR ciclo: {type(exc).__name__}: {exc}")
+            with status_lock:
+                STATUS["error"] = f"{type(exc).__name__}: {exc}"
+        wake.wait(LOOP_SECONDS)
+        wake.clear()
+
+
+# ---------------------------------------------------------------------------
+# Notificações no desktop
+# ---------------------------------------------------------------------------
+
+PER_ITEM_MAX = 4          # até 4 novidades: uma notificação por notícia; mais que isso, uma com a lista
+BATCH_LINES = 10
+DESKTOP_ID = "radar-ia"   # liga as notificações ao app "Radar IA" (radar-ia.desktop)
+
+
+def _launch(argv: list[str], token: str | None = None) -> None:
+    env = dict(os.environ)
+    if token:
+        env["XDG_ACTIVATION_TOKEN"] = token        # Wayland: deixa a janela vir para a frente
+    try:
+        subprocess.Popen(argv, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError as exc:
+        log(f"WARN abrir {argv[0]}: {exc}")
+
+
+DESKTOP_APP = Path.home() / ".local/bin/radar-ia"   # Electron app installed by deploy/install.sh
+
+
+def open_window(token: str | None = None) -> None:
+    # Prefer the desktop app (single instance: it just raises its window); fall back to Chrome.
+    if DESKTOP_APP.exists():
+        _launch([str(DESKTOP_APP)], token)
+    else:
+        _launch(["google-chrome", f"--app={APP_URL}", "--class=RadarIA"], token)
+
+
+def open_url(url: str, token: str | None = None) -> None:
+    _launch(["xdg-open", url], token)
+
+
+def _esc(text: str) -> str:
+    return html.escape(text or "", quote=False)
+
+
+def _link(url: str | None, text: str) -> str:
+    if url and re.match(r"https?://", url):
+        return f'<a href="{html.escape(url, quote=True)}">{_esc(text)}</a>'
+    return _esc(text)
+
+
+def _release_name(r: dict) -> str:
+    repo = r["source"][3:]
+    tag = unquote((r.get("url") or "").rsplit("/", 1)[-1]) or r.get("title") or ""
+    return f"{digest.RELEASE_NAMES.get(repo, repo)} {tag}"
+
+
+class Notifier:
+    """Notificações nativas do Plasma (org.freedesktop.Notifications via D-Bus).
+
+    - hint desktop-entry=radar-ia: o KDE mostra como app "Radar IA" (ícone, grupo
+      próprio no histórico, configurável em Configurações → Notificações);
+    - links no corpo continuam clicáveis no histórico, mesmo depois que o popup some;
+    - o serviço fica escutando os cliques: abre a notícia e marca como lida.
+    """
+
+    def __init__(self) -> None:
+        self.bus = None
+        self.clicks: dict[int, dict] = {}
+        self.tokens: dict[int, str] = {}
+        self.lock = threading.Lock()
+        try:
+            import gi
+            gi.require_version("Gio", "2.0")
+            from gi.repository import Gio, GLib
+            self.Gio, self.GLib = Gio, GLib
+            self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            for name, cb in (("ActionInvoked", self._on_action), ("ActivationToken", self._on_token),
+                             ("NotificationClosed", self._on_closed)):
+                self.bus.signal_subscribe(None, "org.freedesktop.Notifications", name,
+                                          "/org/freedesktop/Notifications", None,
+                                          Gio.DBusSignalFlags.NONE, cb)
+            threading.Thread(target=GLib.MainLoop().run, daemon=True, name="glib").start()
+        except Exception as exc:  # noqa: BLE001 — cai no notify-send
+            log(f"WARN D-Bus indisponível, usando notify-send: {type(exc).__name__}: {exc}")
+            self.bus = None
+
+    # -- sinais do servidor de notificações ---------------------------------
+    def _on_token(self, _c, _s, _p, _i, _n, params) -> None:
+        nid, token = params.unpack()
+        with self.lock:
+            if nid in self.clicks:
+                self.tokens[nid] = token
+
+    def _on_action(self, _c, _s, _p, _i, _n, params) -> None:
+        nid, key = params.unpack()
+        with self.lock:
+            info = self.clicks.get(nid)
+            token = self.tokens.pop(nid, None)
+        if not info:
+            return
+        if key == "default" and info.get("url"):
+            open_url(info["url"], token)
+            if info.get("ids"):
+                threading.Thread(target=mark_read, args=(info["ids"], True), daemon=True).start()
+        else:
+            open_window(token)
+
+    def _on_closed(self, _c, _s, _p, _i, _n, params) -> None:
+        nid, reason = params.unpack()
+        if reason == 2:                      # dispensada pelo usuário
+            with self.lock:
+                self.clicks.pop(nid, None)
+                self.tokens.pop(nid, None)
+
+    # -- envio ---------------------------------------------------------------
+    def send(self, summary: str, body: str, click: dict, origin: str | None = None) -> None:
+        actions = ["default", "Abrir", "radar", "Abrir Radar"]
+        if self.bus is None:
+            subprocess.run(["notify-send", "-a", "Radar IA", "-i", "radar-ia",
+                            f"--hint=string:desktop-entry:{DESKTOP_ID}", summary, body],
+                           capture_output=True, timeout=30)
+            return
+        GLib = self.GLib
+        hints = {"desktop-entry": GLib.Variant("s", DESKTOP_ID), "urgency": GLib.Variant("y", 1)}
+        if origin:
+            hints["x-kde-origin-name"] = GLib.Variant("s", origin)
+        params = GLib.Variant("(susssasa{sv}i)", ("Radar IA", 0, "radar-ia", summary, body, actions, hints, -1))
+        try:
+            res = self.bus.call_sync("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                                     "org.freedesktop.Notifications", "Notify", params,
+                                     GLib.VariantType("(u)"), self.Gio.DBusCallFlags.NONE, 10_000, None)
+        except Exception as exc:  # noqa: BLE001
+            log(f"WARN notificação: {type(exc).__name__}: {exc}")
+            return
+        with self.lock:
+            self.clicks[res.unpack()[0]] = click
+            while len(self.clicks) > 500:
+                self.clicks.pop(next(iter(self.clicks)))
+
+    def item(self, r: dict) -> None:
+        if r["source"].startswith("gh:"):
+            summary = f"📦 {_release_name(r)}"
+            body = "Nova versão publicada no GitHub.\n" + _link(r.get("url"), "Ver notas da versão")
+            origin = "GitHub"
+        else:
+            fire = "🔥 " if (r.get("importancia") or 0) >= 4 else ""
+            summary = fire + (r.get("titulo_pt") or r.get("title") or "")
+            body = _esc(r.get("resumo") or (r.get("title") if r.get("titulo_pt") else "") or "")
+            domain = urlparse(r.get("url") or "").netloc.removeprefix("www.")
+            body = (body + "\n" if body else "") + _link(r.get("url"), f"Ler em {domain}" if domain else "Ler")
+            origin = r.get("label")
+        self.send(summary, body, {"url": r.get("url"), "ids": [r["id"]]}, origin)
+
+    def batch(self, rows: list[dict]) -> None:
+        lines = []
+        for r in rows[:BATCH_LINES]:
+            if r["source"].startswith("gh:"):
+                lines.append("📦 " + _link(r.get("url"), _release_name(r)))
+            else:
+                fire = "🔥 " if (r.get("importancia") or 0) >= 4 else "• "
+                lines.append(fire + _link(r.get("url"), r.get("titulo_pt") or r.get("title") or ""))
+        more = len(rows) - BATCH_LINES
+        lines.append(_link(APP_URL, f"… e mais {more} no Radar" if more > 0 else "Ver tudo no Radar"))
+        self.send(f"{len(rows)} novidades de IA e software", "\n".join(lines), {"url": None})
+
+
+NOTIFIER: Notifier | None = None
+
+
+def notify_new(con) -> None:
+    mark = get_setting(con, "notified_until")
+    newest = con.execute("SELECT MAX(seen_at) AS m FROM items").fetchone()["m"]
+    if mark is None:                      # primeira execução: não notifica o passado
+        set_setting(con, "notified_until", newest or utcnow().isoformat(timespec="seconds"))
+        return
+    if not newest or newest <= mark:
+        return
+    mode = get_setting(con, "notify_mode", "todas")
+    rows = [dict(r) for r in con.execute("""
+        SELECT i.*, e.titulo_pt, e.resumo, e.importancia FROM items i LEFT JOIN enrich e ON e.id = i.id
+        WHERE i.seen_at > ? ORDER BY COALESCE(e.importancia, 0) DESC, i.seen_at DESC""", (mark,))]
+    # espera o resumo dos artigos novos (até 10 min) para a notificação já sair em PT-BR
+    waiting = [r for r in rows if not r["source"].startswith("gh:") and not r["titulo_pt"]]
+    if waiting and STATUS.get("gpu_ok") is not False:
+        oldest = min(r["seen_at"] for r in waiting)
+        if utcnow() - datetime.fromisoformat(oldest) < timedelta(minutes=10):
+            return
+    set_setting(con, "notified_until", newest)
+    if mode == "desligadas" or NOTIFIER is None:
+        return
+    if mode == "destaques":
+        rows = [r for r in rows if r["source"].startswith(("gh:", "hf:", "openrouter"))
+                or (r["importancia"] or 0) >= 4]
+    # sites de notícia geral publicam muito: no desktop só o que importa
+    news_min = 5
+    rows = [r for r in rows if not r["source"].startswith(("news:", "reddit:")) or (r["importancia"] or 0) >= news_min]
+    if not rows:
+        return
+    if len(rows) <= PER_ITEM_MAX:
+        for r in reversed(rows):          # a mais importante chega por último e fica no topo
+            NOTIFIER.item(r)
+    else:
+        NOTIFIER.batch(rows)
+
+
+# ---------------------------------------------------------------------------
+# API
+# ---------------------------------------------------------------------------
+
+LOCAL_TZ = datetime.now().astimezone().tzinfo
+
+
+def local_day(iso: str) -> str:
+    return datetime.fromisoformat(iso).astimezone(LOCAL_TZ).date().isoformat()
+
+
+def load_rows(con, where: str = "", params: tuple | list = ()) -> list[dict]:
+    rows = [dict(r) for r in con.execute(f"""
+        SELECT i.*, e.titulo_pt, e.resumo, e.categoria, e.importancia, e.descricao, s.data AS ai_json
+        FROM items i LEFT JOIN enrich e ON e.id = i.id LEFT JOIN ai_summary s ON s.id = i.id
+        {where} ORDER BY i.seen_at DESC""", params)]
+    for r in rows:
+        r["kind"] = "release" if r["source"].startswith("gh:") else "article"
+        if r["kind"] == "release":
+            repo = r["source"][3:]
+            r["repo"] = repo
+            r["repo_name"] = digest.RELEASE_NAMES.get(repo, repo)
+            r["tag"] = unquote((r["url"] or "").rsplit("/", 1)[-1]) or r["title"]
+        elif r["categoria"] not in {"ia", "seguranca", "software"}:
+            r["categoria"] = digest.fallback_category(r)
+        r["pts"] = digest.prescore(r) if r["source"] == "hn" else None
+        r["launch"] = r["source"] == "openrouter" or r["source"].startswith("hf:")
+        r["also"] = []
+        r["ai"] = json.loads(r.pop("ai_json")) if r.get("ai_json") else None
+        r["day"] = local_day(r["seen_at"])
+    group_duplicates([r for r in rows if r["kind"] == "article"])
+    return [r for r in rows if not r.get("dup_of")]
+
+
+def day_hash(rows: list[dict]) -> str:
+    return hashlib.sha1("|".join(sorted(r["id"] for r in rows)).encode()).hexdigest()[:16]
+
+
+def list_items(days: int | None) -> dict:
+    con = db()
+    try:
+        where, params = "", []
+        if days:
+            where = "WHERE i.seen_at >= ? OR i.starred = 1"
+            params.append((utcnow() - timedelta(days=days)).isoformat(timespec="seconds"))
+        rows = load_rows(con, where, params)
+        settings = {"notify_mode": get_setting(con, "notify_mode", "todas")}
+        day_rows = con.execute("SELECT id, data FROM ai_summary WHERE id LIKE 'day:%'").fetchall()
+    finally:
+        con.close()
+
+    by_day: dict[str, list[dict]] = {}
+    for r in rows:
+        by_day.setdefault(r["day"], []).append(r)
+    days_ai = {}
+    for row in day_rows:
+        day = row["id"][4:]
+        if day in by_day:
+            data = json.loads(row["data"])
+            current = by_day[day]
+            data["novas"] = max(1, len(current) - data.get("total", 0)) if data.get("hash") != day_hash(current) else 0
+            days_ai[day] = data
+    with status_lock:
+        status = dict(STATUS)
+    return {"items": rows, "status": status, "settings": settings, "days_ai": days_ai,
+            "now": utcnow().isoformat(timespec="seconds"),
+            "ui_version": int(HTML_FILE.stat().st_mtime)}
+
+
+# ---------------------------------------------------------------------------
+# IA sob demanda (resumo de notícia e do dia)
+# ---------------------------------------------------------------------------
+
+ai_locks: dict[str, threading.Lock] = {}
+ai_locks_guard = threading.Lock()
+
+
+def _ai_lock(key: str) -> threading.Lock:
+    with ai_locks_guard:
+        return ai_locks.setdefault(key, threading.Lock())
+
+
+def _check_llm() -> None:
+    if not digest.gpu_ok():
+        raise radar_ai.SummaryError("a GPU não está disponível agora (o Gemma na CPU travaria o PC)")
+
+
+def _save_ai(con, key: str, data: dict) -> None:
+    with con:
+        con.execute("INSERT INTO ai_summary(id, data, created_at) VALUES(?, ?, ?) "
+                    "ON CONFLICT(id) DO UPDATE SET data=excluded.data, created_at=excluded.created_at",
+                    (key, json.dumps(data, ensure_ascii=False), utcnow().isoformat(timespec="seconds")))
+
+
+def ai_item(item_id: str, force: bool) -> dict:
+    with _ai_lock(item_id):                  # dois cliques no mesmo item = um resumo só
+        con = db()
+        try:
+            rows = load_rows(con, "WHERE i.id = ?", (item_id,))
+            if not rows:
+                raise radar_ai.SummaryError("notícia não encontrada")
+            row = rows[0]
+            if row["ai"] and not force:
+                return row["ai"]
+            _check_llm()
+            started = time.monotonic()
+            data = radar_ai.summarize_item(row, digest.MODEL, digest.OLLAMA_URL)
+            _save_ai(con, item_id, data)
+            log(f"INFO resumo IA ({data['origem']}) em {time.monotonic() - started:.0f}s: {row['title'][:60]}")
+            return data
+        finally:
+            con.close()
+
+
+def ai_day(day: str, force: bool) -> dict:
+    datetime.strptime(day, "%Y-%m-%d")       # valida o formato
+    key = f"day:{day}"
+    with _ai_lock(key):
+        con = db()
+        try:
+            start = datetime.fromisoformat(day).replace(tzinfo=LOCAL_TZ)
+            bounds = (start.astimezone(timezone.utc).isoformat(timespec="seconds"),
+                      (start + timedelta(days=1)).astimezone(timezone.utc).isoformat(timespec="seconds"))
+            rows = load_rows(con, "WHERE i.seen_at >= ? AND i.seen_at < ?", bounds)
+            if not rows:
+                raise radar_ai.SummaryError("não há notícias nesse dia")
+            h = day_hash(rows)
+            cached = con.execute("SELECT data FROM ai_summary WHERE id = ?", (key,)).fetchone()
+            if cached and not force:
+                data = json.loads(cached["data"])
+                if data.get("hash") == h:
+                    return {**data, "novas": 0}
+            _check_llm()
+            ranked = sorted(rows, key=lambda r: ((r["importancia"] or 0), digest.prescore(r)), reverse=True)
+            started = time.monotonic()
+            data = radar_ai.summarize_day(ranked[:60], digest.MODEL, digest.OLLAMA_URL)
+            data.update(hash=h, total=len(rows))
+            _save_ai(con, key, data)
+            log(f"INFO resumo do dia {day} ({len(rows)} itens) em {time.monotonic() - started:.0f}s")
+            return {**data, "novas": 0}
+        finally:
+            con.close()
+
+
+def group_duplicates(articles: list[dict]) -> None:
+    """Mesma notícia de fontes diferentes vira um card só ("também em: …")."""
+    ranked = sorted(articles, key=lambda r: ((r["importancia"] or 0), digest.prescore(r)), reverse=True)
+    toks = {r["id"]: digest._tokens(r) for r in ranked}
+    kept: list[dict] = []
+    for r in ranked:
+        seen = datetime.fromisoformat(r["seen_at"])
+        for k in kept:
+            if abs(seen - datetime.fromisoformat(k["seen_at"])) > DUP_WINDOW:
+                continue
+            a, b = toks[r["id"]], toks[k["id"]]
+            if a and b and len(a & b) / min(len(a), len(b)) >= digest.DUP_THRESHOLD:
+                r["dup_of"] = k["id"]
+                k["also"].append({"id": r["id"], "label": r["label"], "url": r["url"]})
+                break
+        else:
+            kept.append(r)
+
+
+def mark_read(ids: list[str], read: bool) -> None:
+    con = db()
+    try:
+        with con:
+            con.executemany("UPDATE items SET read=? WHERE id=?", [(int(read), i) for i in ids])
+    finally:
+        con.close()
+
+
+def set_star(item_id: str, starred: bool) -> None:
+    con = db()
+    try:
+        with con:
+            con.execute("UPDATE items SET starred=? WHERE id=?", (int(starred), item_id))
+    finally:
+        con.close()
+
+
+def fetch_now() -> None:
+    """Roda o job de alertas do OpenClaw agora (busca as fontes e avisa no WhatsApp)."""
+    with status_lock:
+        if STATUS["fetching"]:
+            return
+        STATUS["fetching"] = True
+    try:
+        subprocess.run(OPENCLAW + ["automations", "run", ALERT_JOB_ID],
+                       capture_output=True, timeout=120)
+        time.sleep(15)                    # o job leva alguns segundos para gravar o histórico
+    except Exception as exc:  # noqa: BLE001
+        log(f"WARN fetch_now: {type(exc).__name__}: {exc}")
+    finally:
+        with status_lock:
+            STATUS["fetching"] = False
+        wake.set()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "RadarIA/1.0"
+
+    def log_message(self, *args) -> None:  # silencia o log de acesso
+        pass
+
+    def _host_ok(self) -> bool:
+        return self.headers.get("Host") in {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+
+    def _send(self, code: int, body: bytes, ctype: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code: int = 200) -> None:
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+    def do_GET(self) -> None:
+        if not self._host_ok():
+            return self._send(403, b"forbidden", "text/plain")
+        url = urlparse(self.path)
+        if url.path == "/":
+            return self._send(200, HTML_FILE.read_bytes(), "text/html; charset=utf-8")
+        if url.path == "/icon.svg" and ICON_FILE.exists():
+            return self._send(200, ICON_FILE.read_bytes(), "image/svg+xml")
+        if url.path == "/api/ping":
+            return self._json({"ok": True})
+        if url.path == "/api/items":
+            q = parse_qs(url.query)
+            days = q.get("days", ["14"])[0]
+            return self._json(list_items(None if days == "all" else max(1, min(int(days), 3650))))
+        return self._send(404, b"not found", "text/plain")
+
+    def do_POST(self) -> None:
+        # Host + cabeçalho próprio: outro site aberto no navegador não consegue chamar a API.
+        if not self._host_ok() or self.headers.get("X-Radar") != "1":
+            return self._send(403, b"forbidden", "text/plain")
+        try:
+            length = min(int(self.headers.get("Content-Length") or 0), 1_000_000)
+            data = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, json.JSONDecodeError):
+            return self._json({"error": "json inválido"}, 400)
+        path = urlparse(self.path).path
+        if path == "/api/read":
+            ids = [str(i) for i in data.get("ids", [])][:5000]
+            mark_read(ids, bool(data.get("read", True)))
+        elif path == "/api/star":
+            set_star(str(data.get("id")), bool(data.get("starred")))
+        elif path == "/api/settings":
+            mode = data.get("notify_mode")
+            if mode not in NOTIFY_MODES:
+                return self._json({"error": "modo inválido"}, 400)
+            con = db()
+            try:
+                set_setting(con, "notify_mode", mode)
+            finally:
+                con.close()
+        elif path == "/api/fetch":
+            threading.Thread(target=fetch_now, daemon=True).start()
+        elif path in ("/api/ai/item", "/api/ai/day"):
+            try:
+                if path == "/api/ai/item":
+                    data = ai_item(str(data.get("id")), bool(data.get("force")))
+                else:
+                    data = ai_day(str(data.get("day")), bool(data.get("force")))
+            except radar_ai.SummaryError as exc:
+                return self._json({"error": str(exc)}, 502)
+            except ValueError:
+                return self._json({"error": "pedido inválido"}, 400)
+            except Exception as exc:  # noqa: BLE001
+                log(f"ERROR IA: {type(exc).__name__}: {exc}")
+                return self._json({"error": f"falha inesperada ({type(exc).__name__})"}, 500)
+            return self._json({"ok": True, "ai": data})
+        else:
+            return self._send(404, b"not found", "text/plain")
+        return self._json({"ok": True})
+
+
+def main() -> int:
+    global NOTIFIER
+    db().close()
+    NOTIFIER = Notifier()
+    threading.Thread(target=loop, daemon=True).start()
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    log(f"INFO servidor em {APP_URL}")
+    server.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

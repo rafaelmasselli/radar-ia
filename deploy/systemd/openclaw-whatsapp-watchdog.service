@@ -1,0 +1,6 @@
+[Unit]
+Description=Religa o WhatsApp do OpenClaw se ele desistir de conectar
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I %h/.openclaw/news-watch/whatsapp_watchdog.py

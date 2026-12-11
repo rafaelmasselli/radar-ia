@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'"
+    />
+    <title>Radar IA</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: grid;
+        place-items: center;
+        background: #0e1116;
+        color: #e5e8ee;
+        font:
+          15px/1.5 system-ui,
+          sans-serif;
+        text-align: center;
+      }
+      small {
+        color: #8a93a3;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Shown while the local server (radar-ia.service) is down; the app retries on its own. -->
+    <div>
+      <b>Servidor do Radar fora do ar</b><br />
+      <small>Tentando iniciar <code>radar-ia.service</code> de novo…</small>
+    </div>
+  </body>
+</html>
