@@ -32,15 +32,21 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 HERE = Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("ai_news_digest", HERE / "ai_news_digest.py")
-digest = importlib.util.module_from_spec(_spec)
-sys.modules["ai_news_digest"] = digest
-_spec.loader.exec_module(digest)
+
+
+def _load_sibling(name: str):
+    """Import a module next to this file (the service runs `python3 -I`, so HERE is not on sys.path)."""
+    spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+digest = _load_sibling("ai_news_digest")
 watch = digest.watch
-_spec_ai = importlib.util.spec_from_file_location("radar_ai", HERE / "radar_ai.py")
-radar_ai = importlib.util.module_from_spec(_spec_ai)
-sys.modules["radar_ai"] = radar_ai
-_spec_ai.loader.exec_module(radar_ai)
+radar_ai = _load_sibling("radar_ai")
+relevance = _load_sibling("relevance")
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("RADAR_PORT", "18795"))
@@ -54,6 +60,8 @@ ALERT_JOB_ID = "634ca7b3-50e3-406c-823e-6b21cc12354e"   # job "ai-news-alertas" 
 NODE_DIR = Path.home() / ".nvm/versions/node/v24.24.0"
 OPENCLAW = [str(NODE_DIR / "bin/node"), str(NODE_DIR / "lib/node_modules/openclaw/openclaw.mjs")]
 NOTIFY_MODES = {"todas", "destaques", "desligadas"}
+PROFILE_SETTING = "radar_profile"
+TOP_UP_DAYS = 2           # the server loop rates new arrivals by itself; older ones wait for the button
 
 wake = threading.Event()
 status_lock = threading.Lock()
@@ -83,6 +91,7 @@ def db():
         CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
         CREATE TABLE IF NOT EXISTS ai_summary (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at TEXT);
     """)
+    relevance.ensure_schema(con)
     return con
 
 
@@ -134,6 +143,7 @@ def cycle() -> None:
         with status_lock:
             STATUS.update(pending=left, gpu_ok=gpu)
         notify_new(con)
+        top_up_ratings(con)
         with status_lock:
             STATUS.update(last_cycle=utcnow().isoformat(timespec="seconds"), error=None)
     finally:
@@ -365,8 +375,10 @@ def local_day(iso: str) -> str:
 
 def load_rows(con, where: str = "", params: tuple | list = ()) -> list[dict]:
     rows = [dict(r) for r in con.execute(f"""
-        SELECT i.*, e.titulo_pt, e.resumo, e.categoria, e.importancia, e.descricao, s.data AS ai_json
+        SELECT i.*, e.titulo_pt, e.resumo, e.categoria, e.importancia, e.descricao, s.data AS ai_json,
+               {relevance.COLUMNS_SQL}
         FROM items i LEFT JOIN enrich e ON e.id = i.id LEFT JOIN ai_summary s ON s.id = i.id
+        {relevance.JOIN_SQL}
         {where} ORDER BY i.seen_at DESC""", params)]
     for r in rows:
         r["kind"] = "release" if r["source"].startswith("gh:") else "article"
@@ -381,6 +393,7 @@ def load_rows(con, where: str = "", params: tuple | list = ()) -> list[dict]:
         r["launch"] = r["source"] == "openrouter" or r["source"].startswith("hf:")
         r["also"] = []
         r["ai"] = json.loads(r.pop("ai_json")) if r.get("ai_json") else None
+        r["rel"] = relevance.pop_rating(r)
         r["day"] = local_day(r["seen_at"])
     group_duplicates([r for r in rows if r["kind"] == "article"])
     return [r for r in rows if not r.get("dup_of")]
@@ -390,18 +403,29 @@ def day_hash(rows: list[dict]) -> str:
     return hashlib.sha1("|".join(sorted(r["id"] for r in rows)).encode()).hexdigest()[:16]
 
 
+def parse_days(value: object) -> int | None:
+    """Reader period: "all" or a number of days (raises ValueError otherwise)."""
+    return None if value == "all" else max(1, min(int(str(value)), 3650))
+
+
+def window_rows(con, days: int | None) -> list[dict]:
+    """What the reader lists for a period: items seen in it, plus starred ones of any age."""
+    if not days:
+        return load_rows(con)
+    since = (utcnow() - timedelta(days=days)).isoformat(timespec="seconds")
+    return load_rows(con, "WHERE i.seen_at >= ? OR i.starred = 1", (since,))
+
+
 def list_items(days: int | None) -> dict:
     con = db()
     try:
-        where, params = "", []
-        if days:
-            where = "WHERE i.seen_at >= ? OR i.starred = 1"
-            params.append((utcnow() - timedelta(days=days)).isoformat(timespec="seconds"))
-        rows = load_rows(con, where, params)
+        rows = window_rows(con, days)
+        profile = current_profile(con)
         settings = {"notify_mode": get_setting(con, "notify_mode", "todas")}
         day_rows = con.execute("SELECT id, data FROM ai_summary WHERE id LIKE 'day:%'").fetchall()
     finally:
         con.close()
+    radar = radar_summary(rows, profile)
 
     by_day: dict[str, list[dict]] = {}
     for r in rows:
@@ -416,7 +440,7 @@ def list_items(days: int | None) -> dict:
             days_ai[day] = data
     with status_lock:
         status = dict(STATUS)
-    return {"items": rows, "status": status, "settings": settings, "days_ai": days_ai,
+    return {"items": rows, "status": status, "settings": settings, "days_ai": days_ai, "radar": radar,
             "now": utcnow().isoformat(timespec="seconds"),
             "ui_version": int(HTML_FILE.stat().st_mtime)}
 
@@ -494,6 +518,91 @@ def ai_day(day: str, force: bool) -> dict:
             return {**data, "novas": 0}
         finally:
             con.close()
+
+
+# ---------------------------------------------------------------------------
+# Personal relevance radar ("Para mim")
+# ---------------------------------------------------------------------------
+
+def _rate_with_local_llm(system: str, user: str, schema: dict) -> dict:
+    return radar_ai.ollama_json(digest.MODEL, digest.OLLAMA_URL, system, user, schema)
+
+
+RADAR = relevance.RelevanceRadar(_rate_with_local_llm, db, digest.MODEL,
+                                 on_error=lambda message: log(f"ERROR radar: {message}"))
+
+
+def current_profile(con) -> str:
+    return get_setting(con, PROFILE_SETTING) or relevance.DEFAULT_PROFILE
+
+
+def radar_backlog(rows: list[dict], profile: str) -> list[dict]:
+    """Articles without a rating for the current profile, in the given (newest first) order."""
+    key = relevance.profile_key(profile)
+    return [r for r in rows if r["kind"] == "article" and not relevance.is_current(r["rel"], key)]
+
+
+def radar_summary(rows: list[dict], profile: str) -> dict:
+    """Counts for the reader's radar bar. Also swaps each rating's profile key for a "stale" flag."""
+    backlog = radar_backlog(rows, profile)
+    key = relevance.profile_key(profile)
+    for r in rows:
+        if r["rel"]:
+            r["rel"]["stale"] = r["rel"].pop("profile") != key
+    return {"articles": sum(r["kind"] == "article" for r in rows), "pending": len(backlog),
+            "profile": profile, "default_profile": relevance.DEFAULT_PROFILE, "progress": RADAR.progress()}
+
+
+def start_radar(days: int | None) -> dict:
+    con = db()
+    try:
+        profile = current_profile(con)
+        backlog = radar_backlog(window_rows(con, days), profile)
+    finally:
+        con.close()
+    if backlog:
+        _check_llm()
+    started = RADAR.start(backlog, profile)
+    if started:
+        log(f"INFO radar: rating {len(backlog)} articles")
+    return {"ok": True, "started": started, "progress": RADAR.progress()}
+
+
+def top_up_ratings(con) -> None:
+    """Rate a batch of recent arrivals, so "Para mim" stays current without pressing the button."""
+    profile = current_profile(con)
+    backlog = radar_backlog(window_rows(con, TOP_UP_DAYS), profile)
+    if not backlog or not digest.gpu_ok():
+        return
+    try:
+        rated = RADAR.top_up(backlog, profile)
+    except Exception as exc:  # noqa: BLE001 — a model hiccup must not break the cycle
+        log(f"WARN radar top-up: {type(exc).__name__}: {exc}")
+        return
+    if rated:
+        log(f"INFO radar: rated {rated} new articles")
+
+
+def save_settings(data: dict) -> str | None:
+    """Store the settings present in the request. Returns an error message for the UI, or None."""
+    updates: dict[str, str] = {}
+    if "notify_mode" in data:
+        if data["notify_mode"] not in NOTIFY_MODES:
+            return "modo inválido"
+        updates["notify_mode"] = data["notify_mode"]
+    if "profile" in data:
+        if not isinstance(data["profile"], str):
+            return "perfil inválido"
+        updates[PROFILE_SETTING] = relevance.normalize_profile(data["profile"])
+    if not updates:
+        return "nada para salvar"
+    con = db()
+    try:
+        for key, value in updates.items():
+            set_setting(con, key, value)
+    finally:
+        con.close()
+    return None
 
 
 def group_duplicates(articles: list[dict]) -> None:
@@ -583,9 +692,13 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/ping":
             return self._json({"ok": True})
         if url.path == "/api/items":
-            q = parse_qs(url.query)
-            days = q.get("days", ["14"])[0]
-            return self._json(list_items(None if days == "all" else max(1, min(int(days), 3650))))
+            try:
+                days = parse_days(parse_qs(url.query).get("days", ["14"])[0])
+            except ValueError:
+                return self._json({"error": "período inválido"}, 400)
+            return self._json(list_items(days))
+        if url.path == "/api/radar/progress":
+            return self._json({"progress": RADAR.progress()})
         return self._send(404, b"not found", "text/plain")
 
     def do_POST(self) -> None:
@@ -604,14 +717,16 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/star":
             set_star(str(data.get("id")), bool(data.get("starred")))
         elif path == "/api/settings":
-            mode = data.get("notify_mode")
-            if mode not in NOTIFY_MODES:
-                return self._json({"error": "modo inválido"}, 400)
-            con = db()
+            error = save_settings(data)
+            if error:
+                return self._json({"error": error}, 400)
+        elif path == "/api/radar/run":
             try:
-                set_setting(con, "notify_mode", mode)
-            finally:
-                con.close()
+                return self._json(start_radar(parse_days(data.get("days", "14"))))
+            except ValueError:
+                return self._json({"error": "período inválido"}, 400)
+            except radar_ai.SummaryError as exc:
+                return self._json({"error": str(exc)}, 502)
         elif path == "/api/fetch":
             threading.Thread(target=fetch_now, daemon=True).start()
         elif path in ("/api/ai/item", "/api/ai/day"):

@@ -26,6 +26,7 @@ notifications, and a local reader app with on-demand summaries from a local LLM.
 | `ai_news_digest.py`     | Daily digest; owns the shared LLM enrichment cache.                        |
 | `radar_app.py`          | Local server: archive, enrichment loop, desktop notifications, JSON API.   |
 | `radar_ai.py`           | On-demand article, release and daily summaries.                            |
+| `relevance.py`          | Personal radar: rates each article 1–5 against the reader's focus ("Para mim"). |
 | `radar.html`            | Reader UI (vanilla JS), served by `radar_app.py`.                          |
 | `whatsapp_watchdog.py`  | Restarts the gateway when WhatsApp gets stuck in a terminal disconnect.    |
 | `reddit-setup.sh`       | Wizard for Reddit API credentials (optional; Reddit is skipped without them). |
@@ -46,6 +47,23 @@ installs an AppArmor profile, so Electron can keep Chromium's sandbox enabled.
 
 Requirements: Python 3 (tested on 3.14), Node.js 24, KDE Plasma (other desktops work without the
 notification extras), Ollama with `gemma4:e4b` on an NVIDIA GPU, and the OpenClaw gateway.
+
+## Personal radar ("Para mim")
+
+The reader's **Para mim** view lists the articles the local model rated 4 or 5 for the
+reader's focus, each with a one-line reason. The focus is plain text, edited in the view
+("Ajustar foco") and stored in `radar.db`; the default targets an AI engineer who wants new
+tools, practical LLM techniques, models and applied ML research.
+
+- **Analisar** rates every article of the selected period that has no rating for the current
+  focus (batches of 12, about 5 s each on the GPU).
+- The server loop rates new arrivals from the last two days by itself, one batch per minute.
+- Ratings are keyed by a hash of the focus text: editing it makes them stale, and saving the
+  form starts a new analysis. Releases are not rated (they have their own view).
+
+```sh
+python3 -m unittest discover -s tests   # relevance.py unit tests (standard library only)
+```
 
 ## Desktop app (`electron/`)
 

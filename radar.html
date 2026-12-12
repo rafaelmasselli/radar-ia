@@ -82,6 +82,9 @@ main { min-width: 0; margin-left: 224px; }
 .btn:hover { border-color: var(--faint); background: var(--hover); }
 .btn:disabled { opacity: .55; cursor: progress; }
 .btn.pill { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+.btn.primary:hover { background: var(--accent); filter: brightness(1.08); }
+.btn.primary:disabled { background: transparent; border-color: var(--line); color: var(--muted); filter: none; cursor: default; }
 .btn.pill[hidden] { display: none; }
 .seg { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .seg button { all: unset; cursor: pointer; padding: 5px 11px; font-size: 13px; color: var(--muted); white-space: nowrap; }
@@ -182,6 +185,27 @@ main { min-width: 0; margin-left: 224px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
 
+/* personal radar ("Para mim") */
+.radar { margin: 6px 0 4px; padding: 10px 0 14px; border-bottom: 1px solid var(--line); }
+.radar[hidden], .radar-form[hidden] { display: none; }
+.radar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.radar-row p { margin: 0; flex: 1 1 300px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--muted); font-size: 13.5px; }
+.radar-row .warn { color: var(--warn); }
+.radar-form { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.radar-form label { font-size: 11.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+.radar-form textarea {
+  width: 100%; min-height: 250px; resize: vertical; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--elev); color: var(--text); font: 13.5px/1.55 var(--sans);
+}
+.radar-form textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.radar-form .hint { margin: 0; font-size: 12.5px; color: var(--faint); }
+.radar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.radar-actions .link { margin-left: auto; }
+.why { margin: 6px 0 0; max-width: 70ch; font-size: 13.5px; color: var(--text); }
+.why b { color: var(--accent); font-weight: 600; }
+.item.read .why { color: var(--muted); }
+.meta .mine { color: var(--accent); }
+
 .empty { color: var(--muted); text-align: center; padding: 90px 0; }
 .empty b { display: block; font: 600 18px var(--serif); color: var(--text); margin-bottom: 4px; }
 @media (max-width: 760px) {
@@ -237,6 +261,23 @@ main { min-width: 0; margin-left: 224px; }
   </div></div>
   <div class="feed">
     <div class="feed-head"><h1 id="viewTitle">Tudo</h1><span id="viewCount"></span></div>
+    <div class="radar" id="radarBar" hidden>
+      <div class="radar-row">
+        <p id="radarText" role="status" aria-live="polite"></p>
+        <button class="btn primary" id="radarRun" type="button" title="O modelo local lê as manchetes e dá uma nota de 1 a 5 para o seu foco">Analisar notícias</button>
+        <button class="textbtn" id="radarFocus" type="button" aria-expanded="false" aria-controls="radarForm">Ajustar foco</button>
+      </div>
+      <form class="radar-form" id="radarForm" hidden>
+        <label for="radarProfile">O que é importante para você</label>
+        <textarea id="radarProfile" maxlength="2000"></textarea>
+        <p class="hint">Escreva o que você quer ver e o que não interessa. Ao salvar, o radar analisa todas as notícias de novo com esse foco.</p>
+        <div class="radar-actions">
+          <button class="btn primary" type="submit">Salvar e analisar</button>
+          <button class="btn" type="button" id="radarCancel">Cancelar</button>
+          <button class="link" type="button" id="radarDefault">Restaurar o foco padrão</button>
+        </div>
+      </form>
+    </div>
     <section id="list"></section>
   </div>
 </main>
@@ -244,6 +285,7 @@ main { min-width: 0; margin-left: 224px; }
 <script>
 "use strict";
 const VIEWS = [
+  { id: "paramim",   label: "Para mim", title: "Importante para mim" },
   { id: "tudo",      label: "Tudo" },
   { id: "destaques", label: "Destaques" },
   { sep: true },
@@ -273,16 +315,26 @@ const WEEKDAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 // Sort orders inside each day. An item's time is the one its row shows:
 // publication time, falling back to when the radar first saw it.
 const itemTime = (it) => Date.parse(it.published || it.seen_at) || 0;
+const byScore = (scoreOf) => (a, b) => scoreOf(b) - scoreOf(a) || (b.pts || 0) - (a.pts || 0)
+  || b.seen_at.localeCompare(a.seen_at);
 const SORTS = {
   recent: (a, b) => itemTime(b) - itemTime(a),
-  relevance: (a, b) => (b.importancia || 0) - (a.importancia || 0) || (b.pts || 0) - (a.pts || 0)
-    || b.seen_at.localeCompare(a.seen_at),
+  relevance: byScore((it) => it.importancia || 0),
 };
 const storedSort = localStorage.getItem("sort");
 
+// Personal radar: the local model rates each article from 1 to 5 for the reader's focus.
+const PERSONAL_MIN = 4;
+const PERSONAL_LABEL = { 5: "Essencial", 4: "Relevante" };
+const KIND_LABEL = { tool: "Ferramenta", model: "Modelo", technique: "Técnica", research: "Pesquisa", news: "Notícia" };
+const personalScore = (it) => it.rel?.score || 0;
+const PERSONAL_SORT = byScore(personalScore);
+// "Relevantes" means the personal score in "Para mim" and the general importance everywhere else.
+const articleSort = () => (S.view === "paramim" && S.sort === "relevance" ? PERSONAL_SORT : SORTS[S.sort]);
+
 const S = {
   sort: Object.hasOwn(SORTS, storedSort ?? "") ? storedSort : "recent",
-  aiState: {}, aiOpen: new Set(), daysAi: {},
+  aiState: {}, aiOpen: new Set(), daysAi: {}, radar: {}, radarError: null,
   items: [], status: {}, settings: {}, view: localStorage.getItem("view") || "tudo",
   q: "", unreadOnly: localStorage.getItem("unreadOnly") === "1",
   days: localStorage.getItem("days") || "14", sel: null, loadedOnce: false,
@@ -333,8 +385,9 @@ async function api(path, body) {
     method: "POST", headers: { "Content-Type": "application/json", "X-Radar": "1" }, body: JSON.stringify(body),
   };
   const r = await fetch(path, opt);
-  if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
-  return r.json();
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `${path}: HTTP ${r.status}`);
+  return data;
 }
 
 // ---------- dados ----------
@@ -361,13 +414,15 @@ async function load(opts = {}) {
     if (S.uiVersion && d.ui_version !== S.uiVersion) { location.reload(); return; }  // interface atualizada
     S.uiVersion = d.ui_version;
     S.status = d.status;
-    const sig = JSON.stringify([d.items, d.settings, d.days_ai]);
-    if (S.loadedOnce && sig === S.sig) { renderStatus(); return; }        // nada mudou
+    S.radar = d.radar || {};
+    if (S.radar.progress?.running) watchRadar();
+    const sig = JSON.stringify([d.items, d.settings, d.days_ai, d.radar]);
+    if (S.loadedOnce && sig === S.sig) { renderStatus(); renderRadar(); return; }   // nada mudou
     if (opts.background && S.loadedOnce && userBusy()) {
       const have = new Set(S.items.map((it) => it.id));
       S.pending = true;
       S.pendingNew = d.items.filter((it) => !have.has(it.id)).length;
-      renderStatus(); renderPill(); return;
+      renderStatus(); renderRadar(); renderPill(); return;
     }
     S.items = d.items; S.settings = d.settings; S.loadedOnce = true; S.sig = sig;
     S.daysAi = d.days_ai || {};
@@ -382,6 +437,7 @@ async function load(opts = {}) {
 function matchesView(it, view) {
   switch (view) {
     case "tudo": return true;
+    case "paramim": return it.kind === "article" && personalScore(it) >= PERSONAL_MIN;
     case "destaques": return it.kind === "article" && (it.importancia || 0) >= 4;
     case "releases": return it.kind === "release";
     case "modelos": return !!it.launch;
@@ -546,7 +602,7 @@ function rowClass(it, ...extra) {
 function selectRow(it) { S.sel = it.id; markSel(); }
 
 function articleRow(it, day) {
-  const imp = it.importancia || 0;
+  const imp = it.importancia || 0, score = personalScore(it), personal = S.view === "paramim";
   const title = el("a", {
     class: "title", href: safeUrl(it.url), target: "_blank", rel: "noopener",
     title: it.titulo_pt && it.titulo_pt !== it.title ? `Original: ${it.title}` : null,
@@ -554,8 +610,11 @@ function articleRow(it, day) {
   }, it.titulo_pt || it.title);
   const meta = el("div", { class: "meta" },
     el("span", { class: "src", text: it.label }),
-    imp >= 4 ? el("span", { class: "hot", text: "Destaque" }) : null,
-    CAT_LABEL[it.categoria] ? el("span", { text: CAT_LABEL[it.categoria] }) : null,
+    personal ? el("span", { class: "hot", text: PERSONAL_LABEL[score] }) : null,
+    personal && KIND_LABEL[it.rel.kind] ? el("span", { text: KIND_LABEL[it.rel.kind] }) : null,
+    !personal && imp >= 4 ? el("span", { class: "hot", text: "Destaque" }) : null,
+    !personal && score >= PERSONAL_MIN ? el("span", { class: "mine", title: it.rel.reason || null, text: "Para você" }) : null,
+    !personal && CAT_LABEL[it.categoria] ? el("span", { text: CAT_LABEL[it.categoria] }) : null,
     it.pts != null ? el("a", { href: `https://news.ycombinator.com/item?id=${encodeURIComponent(it.key)}`, target: "_blank",
       rel: "noopener", title: "Comentários no Hacker News", text: `${it.pts} pontos` }) : null,
     it.source.startsWith("reddit:") && it.extra ? el("span", { text: `${it.extra.replace(" pts", "")} pontos` }) : null,
@@ -564,9 +623,10 @@ function articleRow(it, day) {
     el("span", {}, aiButton(it, "Resumir")),
   );
   const summary = it.resumo || it.descricao;
-  return el("article", { class: rowClass(it, imp && imp <= 2 ? "low" : ""), "data-id": it.id, onclick: () => selectRow(it) },
+  const why = personal && it.rel.reason ? el("p", { class: "why" }, el("b", { text: "Por que ler: " }), it.rel.reason) : null;
+  return el("article", { class: rowClass(it, !personal && imp && imp <= 2 ? "low" : ""), "data-id": it.id, onclick: () => selectRow(it) },
     timeCell(it, day),
-    el("div", {}, title, summary ? el("p", { class: "sum", text: summary }) : null, meta, itemAiPanel(it)),
+    el("div", {}, title, summary ? el("p", { class: "sum", text: summary }) : null, why, meta, itemAiPanel(it)),
     rowActions(it));
 }
 
@@ -604,16 +664,12 @@ function renderReleases(items) {
 function renderList() {
   const list = document.getElementById("list");
   const items = visible();
-  document.getElementById("viewTitle").textContent = VIEWS.find((v) => v.id === S.view)?.label || "Tudo";
+  const view = VIEWS.find((v) => v.id === S.view);
+  document.getElementById("viewTitle").textContent = view?.title || view?.label || "Tudo";
   const unread = S.items.filter((it) => matchesView(it, S.view) && !it.read).length;
   document.getElementById("viewCount").textContent =
     !S.loadedOnce ? "" : unread ? `${unread} não ${unread === 1 ? "lida" : "lidas"}` : "tudo lido";
-  if (!items.length) {
-    list.replaceChildren(el("div", { class: "empty" },
-      el("b", { text: S.loadedOnce ? (S.q ? "Nada encontrado" : "Tudo em dia") : "Carregando…" }),
-      S.loadedOnce ? (S.q ? "Tente outras palavras." : "Nenhuma notícia por aqui no momento.") : ""));
-    return;
-  }
+  if (!items.length) { list.replaceChildren(emptyState()); return; }
   S.order = [];
   if (S.view === "releases") { list.replaceChildren(...renderReleases(items)); return; }
 
@@ -628,13 +684,76 @@ function renderList() {
     out.push(dayHeader(k));
     const panel = dayPanel(k);
     if (panel) out.push(panel);
-    const arts = l.filter((it) => it.kind === "article").sort(SORTS[S.sort]);
+    const arts = l.filter((it) => it.kind === "article").sort(articleSort());
     const rels = l.filter((it) => it.kind === "release").sort(SORTS.recent);  // releases carry no importance score
     S.order.push(...arts.map((it) => it.id), ...rels.map((it) => it.id));
     out.push(...arts.map((it) => articleRow(it, k)));
     if (rels.length) out.push(el("h3", { class: "sub", text: "Releases" }), ...rels.map((it) => releaseRow(it, k)));
   }
   list.replaceChildren(...out);
+}
+
+function emptyState() {
+  const box = (head, text) => el("div", { class: "empty" }, el("b", { text: head }), text);
+  if (!S.loadedOnce) return box("Carregando…", "");
+  if (S.q) return box("Nada encontrado", "Tente outras palavras.");
+  if (S.view !== "paramim") return box("Tudo em dia", "Nenhuma notícia por aqui no momento.");
+  const r = S.radar;
+  if (r.progress?.running) return box("Analisando…", "As notícias importantes para você aparecem aqui conforme o modelo avança.");
+  if (r.articles && r.pending === r.articles)
+    return box("Ainda não analisei as notícias", "Clique em “Analisar”: o modelo local lê as manchetes e separa o que importa para o seu foco.");
+  if (S.unreadOnly) return box("Tudo lido", "Desmarque “Só não lidas” para ver as que você já leu.");
+  return box("Nada importante por aqui", "Nenhuma notícia com nota 4 ou 5 para o seu foco neste período.");
+}
+
+// ---------- personal radar ----------
+const radarBar = document.getElementById("radarBar");
+const radarForm = document.getElementById("radarForm");
+const profileBox = document.getElementById("radarProfile");
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+let radarPoll = null;
+
+function renderRadar() {
+  radarBar.hidden = S.view !== "paramim";
+  if (radarBar.hidden) return;
+  const r = S.radar, p = r.progress || {}, total = r.articles || 0, pending = r.pending || 0;
+  const error = S.radarError || p.error;
+  const text = p.running
+    ? [el("span", { class: "spinner" }), `Analisando com o seu foco… ${p.done} de ${p.todo}`]
+    : [error ? el("span", { class: "warn", text: `A última análise parou: ${error}.` }) : "",
+       `${total - pending} de ${plural(total, "notícia analisada", "notícias analisadas")} com o seu foco.`];
+  document.getElementById("radarText").replaceChildren(...text);
+  const run = document.getElementById("radarRun");
+  run.disabled = !!p.running || !pending;
+  run.textContent = p.running ? "Analisando…" : pending ? `Analisar ${plural(pending, "notícia", "notícias")}` : "Tudo analisado";
+}
+async function runRadar() {
+  S.radarError = null;
+  try {
+    const d = await api("/api/radar/run", { days: S.days });
+    S.radar = { ...S.radar, progress: d.progress };
+  } catch (e) {
+    S.radarError = e.message;
+  }
+  renderRadar(); renderList(); watchRadar();
+}
+// Follows a running analysis: the bar every 2 s, the list whenever another batch lands.
+function watchRadar() {
+  if (radarPoll || !S.radar.progress?.running) return;
+  let seen = S.radar.progress.done;
+  radarPoll = setInterval(async () => {
+    let progress;
+    try { ({ progress } = await api("/api/radar/progress")); } catch { return; }  // server restarting: next tick
+    S.radar = { ...S.radar, progress };
+    renderRadar();
+    if (progress.done !== seen || !progress.running) { seen = progress.done; await load({ background: true }); }
+    if (!progress.running) { clearInterval(radarPoll); radarPoll = null; renderRadar(); }
+  }, 2000);
+}
+function toggleProfileForm(open = radarForm.hidden) {
+  radarForm.hidden = !open;
+  document.getElementById("radarFocus").setAttribute("aria-expanded", String(open));
+  if (open) { profileBox.value = S.radar.profile || ""; profileBox.focus(); }
 }
 
 function renderStatus() {
@@ -652,7 +771,7 @@ function renderStatus() {
   fb.textContent = st.fetching ? "Atualizando…" : "Atualizar";
 }
 
-function render() { renderNav(); renderList(); renderStatus(); }
+function render() { renderNav(); renderList(); renderStatus(); renderRadar(); }
 
 function markSel() {
   document.querySelectorAll(".sel").forEach((n) => n.classList.remove("sel"));
@@ -679,6 +798,25 @@ renderSort();
 document.getElementById("days").value = S.days;
 document.getElementById("days").addEventListener("change", (e) => { S.days = e.target.value; localStorage.setItem("days", S.days); load(); });
 document.getElementById("notify").addEventListener("change", (e) => api("/api/settings", { notify_mode: e.target.value }).catch(console.error));
+document.getElementById("radarRun").addEventListener("click", runRadar);
+document.getElementById("radarFocus").addEventListener("click", () => toggleProfileForm());
+document.getElementById("radarCancel").addEventListener("click", () => toggleProfileForm(false));
+document.getElementById("radarDefault").addEventListener("click", () => { profileBox.value = S.radar.default_profile || ""; profileBox.focus(); });
+radarForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const save = radarForm.querySelector('[type="submit"]');
+  save.disabled = true;
+  try {
+    await api("/api/settings", { profile: profileBox.value });
+    toggleProfileForm(false);
+    await load();
+    await runRadar();
+  } catch (err) {
+    S.radarError = err.message; renderRadar();
+  } finally {
+    save.disabled = false;
+  }
+});
 document.getElementById("readAllBtn").addEventListener("click", () => setRead(visible().filter((it) => !it.read)));
 document.getElementById("fetchBtn").addEventListener("click", async () => {
   S.status.fetching = true; renderStatus();
@@ -688,6 +826,7 @@ document.getElementById("fetchBtn").addEventListener("click", async () => {
 
 document.addEventListener("keydown", (e) => {
   const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName);
+  if (e.key === "Escape" && radarForm.contains(document.activeElement)) { toggleProfileForm(false); return; }
   if (e.key === "Escape") { const q = document.getElementById("q"); q.value = ""; S.q = ""; q.blur(); renderList(); return; }
   if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
   const items = S.view === "releases" ? [] : (S.order || []);
