@@ -3,6 +3,18 @@
 Real-time AI and software news on a Linux desktop: alerts on WhatsApp, desktop
 notifications, and a local reader app with on-demand summaries from a local LLM.
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/reader-light.png">
+  <img alt="Radar IA reader: news grouped by day, each with a PT-BR summary, source and category" src="docs/reader-dark.png">
+</picture>
+
+- **~60 sources** polled every 15 minutes: lab blogs, GitHub releases, Hacker News, Hugging Face,
+  OpenRouter and tech news sites.
+- **Local LLM** (Ollama + Gemma on the GPU) for PT-BR titles, summaries and the daily digest.
+- **Personal radar**: rates every article 1–5 against a focus you write in plain text.
+- **Reader app** with keyboard shortcuts, favorites, unread tracking, and a desktop shell with
+  tray icon and unread badge.
+
 ## How it fits together
 
 ```
@@ -100,3 +112,7 @@ npm run dist       # check + build into dist/linux-unpacked
 Links from news cards always open in the default browser; the window never navigates away
 from the local server, and the page gets no Electron or Node.js access (context isolation,
 sandbox, all permission requests denied).
+
+## License
+
+[MIT](LICENSE)

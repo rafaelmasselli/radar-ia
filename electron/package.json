@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Desktop shell for Radar IA: AI and software news served by the local radar_app.py",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "author": "rafaelmasselli",
   "type": "module",
   "main": "out/main.js",
