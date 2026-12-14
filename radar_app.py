@@ -47,6 +47,7 @@ digest = _load_sibling("ai_news_digest")
 watch = digest.watch
 radar_ai = _load_sibling("radar_ai")
 relevance = _load_sibling("relevance")
+stories = _load_sibling("stories")
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("RADAR_PORT", "18795"))
@@ -55,13 +56,13 @@ HTML_FILE = HERE / "radar.html"
 ICON_FILE = Path.home() / ".local/share/icons/hicolor/scalable/apps/radar-ia.svg"
 LOOP_SECONDS = 60
 ARCHIVE_DAYS = 90
-DUP_WINDOW = timedelta(days=3)
 ALERT_JOB_ID = "634ca7b3-50e3-406c-823e-6b21cc12354e"   # job "ai-news-alertas" do OpenClaw
 NODE_DIR = Path.home() / ".nvm/versions/node/v24.24.0"
 OPENCLAW = [str(NODE_DIR / "bin/node"), str(NODE_DIR / "lib/node_modules/openclaw/openclaw.mjs")]
 NOTIFY_MODES = {"todas", "destaques", "desligadas"}
 PROFILE_SETTING = "radar_profile"
 TOP_UP_DAYS = 2           # the server loop rates new arrivals by itself; older ones wait for the button
+STORY_DAYS = 14          # same-story pairs are checked over the reader's default period
 
 wake = threading.Event()
 status_lock = threading.Lock()
@@ -92,6 +93,7 @@ def db():
         CREATE TABLE IF NOT EXISTS ai_summary (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at TEXT);
     """)
     relevance.ensure_schema(con)
+    stories.ensure_schema(con)
     return con
 
 
@@ -116,6 +118,7 @@ def sync_history(con) -> None:
         cutoff = (utcnow() - timedelta(days=ARCHIVE_DAYS)).isoformat(timespec="seconds")
         con.execute("DELETE FROM items WHERE seen_at < ? AND starred = 0", (cutoff,))
         con.execute("DELETE FROM enrich WHERE id NOT IN (SELECT id FROM items) AND updated_at < ?", (cutoff,))
+        stories.prune(con)
 
 
 # ---------------------------------------------------------------------------
@@ -131,6 +134,20 @@ def pending_articles(con) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def top_up_stories(con) -> None:
+    """Ask the local model about new same-story candidates, so repeated news folds into one card."""
+    if not digest.gpu_ok():
+        return
+    articles = [r for r in window_rows(con, STORY_DAYS) if r["kind"] == "article" and r.get("resumo")]
+    try:
+        decided = STORIES.top_up(articles)
+    except Exception as exc:  # noqa: BLE001 — a model hiccup must not break the cycle
+        log(f"WARN stories: {type(exc).__name__}: {exc}")
+        return
+    if decided:
+        log(f"INFO stories: checked {decided} same-story pairs")
+
+
 def cycle() -> None:
     con = db()
     try:
@@ -144,6 +161,7 @@ def cycle() -> None:
             STATUS.update(pending=left, gpu_ok=gpu)
         notify_new(con)
         top_up_ratings(con)
+        top_up_stories(con)
         with status_lock:
             STATUS.update(last_cycle=utcnow().isoformat(timespec="seconds"), error=None)
     finally:
@@ -395,7 +413,7 @@ def load_rows(con, where: str = "", params: tuple | list = ()) -> list[dict]:
         r["ai"] = json.loads(r.pop("ai_json")) if r.get("ai_json") else None
         r["rel"] = relevance.pop_rating(r)
         r["day"] = local_day(r["seen_at"])
-    group_duplicates([r for r in rows if r["kind"] == "article"])
+    group_duplicates(con, [r for r in rows if r["kind"] == "article"])
     return [r for r in rows if not r.get("dup_of")]
 
 
@@ -524,12 +542,13 @@ def ai_day(day: str, force: bool) -> dict:
 # Personal relevance radar ("Para mim")
 # ---------------------------------------------------------------------------
 
-def _rate_with_local_llm(system: str, user: str, schema: dict) -> dict:
+def _ask_local_llm(system: str, user: str, schema: dict) -> dict:
     return radar_ai.ollama_json(digest.MODEL, digest.OLLAMA_URL, system, user, schema)
 
 
-RADAR = relevance.RelevanceRadar(_rate_with_local_llm, db, digest.MODEL,
+RADAR = relevance.RelevanceRadar(_ask_local_llm, db, digest.MODEL,
                                  on_error=lambda message: log(f"ERROR radar: {message}"))
+STORIES = stories.StoryVerifier(_ask_local_llm, db, digest.MODEL)
 
 
 def current_profile(con) -> str:
@@ -605,23 +624,16 @@ def save_settings(data: dict) -> str | None:
     return None
 
 
-def group_duplicates(articles: list[dict]) -> None:
-    """Mesma notícia de fontes diferentes vira um card só ("também em: …")."""
+def group_duplicates(con, articles: list[dict]) -> None:
+    """Same story from different outlets becomes one card ("também em: …"), headed by the best-ranked one."""
     ranked = sorted(articles, key=lambda r: ((r["importancia"] or 0), digest.prescore(r)), reverse=True)
-    toks = {r["id"]: digest._tokens(r) for r in ranked}
-    kept: list[dict] = []
+    heads = stories.story_heads(con, ranked)
+    by_id = {r["id"]: r for r in ranked}
     for r in ranked:
-        seen = datetime.fromisoformat(r["seen_at"])
-        for k in kept:
-            if abs(seen - datetime.fromisoformat(k["seen_at"])) > DUP_WINDOW:
-                continue
-            a, b = toks[r["id"]], toks[k["id"]]
-            if a and b and len(a & b) / min(len(a), len(b)) >= digest.DUP_THRESHOLD:
-                r["dup_of"] = k["id"]
-                k["also"].append({"id": r["id"], "label": r["label"], "url": r["url"]})
-                break
-        else:
-            kept.append(r)
+        head = heads[r["id"]]
+        if head != r["id"]:
+            r["dup_of"] = head
+            by_id[head]["also"].append({"id": r["id"], "label": r["label"], "url": r["url"]})
 
 
 def mark_read(ids: list[str], read: bool) -> None:

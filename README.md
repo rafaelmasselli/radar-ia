@@ -39,8 +39,9 @@ notifications, and a local reader app with on-demand summaries from a local LLM.
 | `radar_app.py`          | Local server: archive, enrichment loop, desktop notifications, JSON API.   |
 | `radar_ai.py`           | On-demand article, release and daily summaries.                            |
 | `relevance.py`          | Personal radar: rates each article 1–5 against the reader's focus ("Para mim"). |
+| `stories.py`            | Same-story grouping: folds one event covered by several outlets into one card. |
 | `radar.html`            | Reader UI (vanilla JS), served by `radar_app.py`.                          |
-| `whatsapp_watchdog.py`  | Restarts the gateway when WhatsApp gets stuck in a terminal disconnect.    |
+| `whatsapp_watchdog.py`  | Restarts the gateway when WhatsApp gets stuck, and re-runs a daily digest whose delivery was lost. |
 | `reddit-setup.sh`       | Wizard for Reddit API credentials (optional; Reddit is skipped without them). |
 | `electron/`             | Desktop shell in TypeScript (see below).                                   |
 | `deploy/`               | systemd units, AppArmor profile, menu entry template and `install.sh`.     |
@@ -74,8 +75,22 @@ tools, practical LLM techniques, models and applied ML research.
   form starts a new analysis. Releases are not rated (they have their own view).
 
 ```sh
-python3 -m unittest discover -s tests   # relevance.py unit tests (standard library only)
+python3 -m unittest discover -s tests   # unit tests (standard library only)
 ```
+
+## Same-story grouping
+
+One launch shows up under a dozen headlines, so the reader and the digest fold them into one
+card ("também em …"), headed by the best-ranked article:
+
+1. **Candidates:** articles seen within 36 h whose tokens overlap, weighted by rarity (a shared
+   model name counts far more than a shared "OpenAI"); accents are folded and model names stay
+   whole (`GPT-6.3` → `gpt6.3`).
+2. **Verdicts:** the local model answers "same event or not" per candidate pair; verdicts are
+   stored in `radar.db`, so each pair is asked once. The server loop checks new pairs every minute.
+
+Same-event pairs join transitively. Until a pair has a verdict, only near-identical articles
+(syndicated copies) are grouped.
 
 ## Desktop app (`electron/`)
 

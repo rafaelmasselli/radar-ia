@@ -453,6 +453,20 @@ function matchesQuery(it) {
 function visible(view = S.view) {
   return S.items.filter((it) => matchesView(it, view) && matchesQuery(it) && (!S.unreadOnly || !it.read));
 }
+const ALSO_SHOWN = 3;
+
+// Other outlets that covered the same story: one link per outlet, the first few spelled out.
+function alsoLinks(it) {
+  const outlets = new Map();
+  for (const a of it.also || []) if (!outlets.has(a.label)) outlets.set(a.label, a.url);
+  if (!outlets.size) return null;
+  const shown = [...outlets].slice(0, ALSO_SHOWN);
+  const rest = [...outlets.keys()].slice(ALSO_SHOWN);
+  return el("span", {}, "também em ",
+    ...shown.map(([label, url], i) => [i ? ", " : "", el("a", { href: safeUrl(url), target: "_blank", rel: "noopener", text: label })]),
+    rest.length ? el("span", { title: rest.join(", "), text: ` e mais ${rest.length}` }) : null);
+}
+
 function readIds(it) { return [it.id, ...(it.also || []).map((a) => a.id)]; }
 
 async function setRead(items, read = true) {
@@ -618,8 +632,7 @@ function articleRow(it, day) {
     it.pts != null ? el("a", { href: `https://news.ycombinator.com/item?id=${encodeURIComponent(it.key)}`, target: "_blank",
       rel: "noopener", title: "Comentários no Hacker News", text: `${it.pts} pontos` }) : null,
     it.source.startsWith("reddit:") && it.extra ? el("span", { text: `${it.extra.replace(" pts", "")} pontos` }) : null,
-    (it.also || []).length ? el("span", {}, "também em ",
-      ...it.also.map((a, i) => [i ? ", " : "", el("a", { href: safeUrl(a.url), target: "_blank", rel: "noopener", text: a.label })])) : null,
+    alsoLinks(it),
     el("span", {}, aiButton(it, "Resumir")),
   );
   const summary = it.resumo || it.descricao;

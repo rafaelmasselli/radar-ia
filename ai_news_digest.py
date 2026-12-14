@@ -50,6 +50,12 @@ watch = importlib.util.module_from_spec(_spec)
 sys.modules["ai_news_watch"] = watch      # dataclasses exige o módulo registrado
 _spec.loader.exec_module(watch)
 
+# Same-story grouping shared with the reader (verdicts cached in radar.db).
+_stories_spec = importlib.util.spec_from_file_location("stories", HERE / "stories.py")
+stories = importlib.util.module_from_spec(_stories_spec)
+sys.modules["stories"] = stories
+_stories_spec.loader.exec_module(stories)
+
 # ---------------------------------------------------------------------------
 # Ajustes
 # ---------------------------------------------------------------------------
@@ -377,6 +383,7 @@ def fallback_category(r: dict) -> str:
 STOPWORDS = set("""para pela pelo pelos pelas com sem como mais menos sobre entre
     seus suas este esta isso essa esse novo nova novos novas agora após ainda
     from with that this your their about into have will what when more than""".split())
+# STOPWORDS, DUP_THRESHOLD and _tokens back ai_news_watch.py's memory of stories it already alerted.
 DUP_THRESHOLD = 0.55
 
 
@@ -385,23 +392,22 @@ def _tokens(r: dict) -> set[str]:
     return {w for w in re.findall(r"\w+", text) if len(w) >= 4 and w not in STOPWORDS}
 
 
-def similarity(a: dict, b: dict) -> float:
-    """Coeficiente de sobreposição: |A∩B| / min(|A|,|B|)."""
-    ta, tb = _tokens(a), _tokens(b)
-    if not ta or not tb:
-        return 0.0
-    return len(ta & tb) / min(len(ta), len(tb))
-
-
 def drop_duplicates(ranked: list[dict]) -> list[dict]:
-    """Mesma notícia vinda de fontes diferentes (ex.: DeepMind + blog do Google):
-    fica só a de maior ranking."""
-    kept: list[dict] = []
+    """Same story from different outlets (e.g. five headlines about one launch): keep the best-ranked one.
+
+    Uses the same-story verdicts the reader's background loop stores in radar.db.
+    """
     for r in ranked:
-        if any(similarity(r, k) >= DUP_THRESHOLD for k in kept):
-            log(f"INFO duplicata removida: {r['title'][:70]}")
-            continue
-        kept.append(r)
+        r.setdefault("id", item_id(r))
+    con = db_connect()
+    try:
+        heads = stories.story_heads(con, ranked)
+    finally:
+        con.close()
+    kept = [r for r in ranked if heads[r["id"]] == r["id"]]
+    for r in ranked:
+        if heads[r["id"]] != r["id"]:
+            log(f"INFO duplicate dropped: {r['title'][:70]}")
     return kept
 
 
