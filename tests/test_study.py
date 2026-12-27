@@ -2,21 +2,18 @@
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 import unittest
 from datetime import timedelta
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location(
-    "study_radar_app", Path(__file__).resolve().parent.parent / "radar_app.py")
-app = importlib.util.module_from_spec(_spec)
-sys.modules["study_radar_app"] = app
-_spec.loader.exec_module(app)
-watch = app.watch
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-URL = watch.STUDY_FEEDS[0][1]
-SOURCE = watch.STUDY_PREFIX + URL
+import ai_news_watch as watch
+import sources
+
+FEEDS = list(sources.CATALOG.study)
+SOURCE = sources.STUDY + FEEDS[0].url
 
 
 def ago(**delta) -> str:
@@ -41,11 +38,11 @@ class PickStudyTest(unittest.TestCase):
 
 class DueStudyFeedsTest(unittest.TestCase):
     def test_new_and_stale_feeds_are_due(self) -> None:
-        self.assertEqual(watch.due_study_feeds({}), watch.STUDY_FEEDS)
-        fresh = {watch.STUDY_PREFIX + url: ago(minutes=5) for _, url in watch.STUDY_FEEDS}
+        self.assertEqual(watch.due_study_feeds({}), FEEDS)
+        fresh = {sources.STUDY + feed.url: ago(minutes=5) for feed in FEEDS}
         self.assertEqual(watch.due_study_feeds({"study_checked": fresh}), [])
         stale = {**fresh, SOURCE: ago(hours=7)}
-        self.assertEqual(watch.due_study_feeds({"study_checked": stale}), [watch.STUDY_FEEDS[0]])
+        self.assertEqual(watch.due_study_feeds({"study_checked": stale}), [FEEDS[0]])
 
 
 class IsolationTest(unittest.TestCase):
@@ -53,10 +50,6 @@ class IsolationTest(unittest.TestCase):
         rows = [{"source": s, "key": "k", "seen_at": ago(hours=1), "published": ago(hours=1)}
                 for s in (SOURCE, "news:x")]
         self.assertEqual([r["source"] for r in watch.recent_for_digest(rows)], ["news:x"])
-
-    def test_item_kind(self) -> None:
-        self.assertEqual([app.item_kind(s) for s in ("gh:a/b", SOURCE, "news:x", "hn")],
-                         ["release", "study", "article", "article"])
 
 
 if __name__ == "__main__":

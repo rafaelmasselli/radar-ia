@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import ai_news_watch as watch
+import sources
 
 NOW = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
 
@@ -80,20 +81,22 @@ class ParseFeedTest(WatchTest):
 
 class FetchFilterTest(WatchTest):
     def test_github_skips_prereleases_and_unwanted_tags(self) -> None:
+        repo = sources.Repo("QwenLM/qwen-code", "Qwen Code", tags=r"^v\d+\.\d+\.\d+$")
         base = "https://github.com/QwenLM/qwen-code/releases/tag/"
         body = atom(("v1.2.3", base + "v1.2.3"), ("v1.3.0-rc1", base + "v1.3.0-rc1"), ("sdk", base + "sdk-v1.0.0"))
-        self.assertEqual(self.fetch(body, watch.fetch_github, "QwenLM/qwen-code"), ["v1.2.3"])
+        self.assertEqual(self.fetch(body, watch.fetch_github, repo), ["v1.2.3"])
 
     def test_news_skips_shopping_deals(self) -> None:
         body = atom(("Notebook com 30% OFF", "https://e.com/1"), ("OpenAI launches a model", "https://e.com/2"))
-        self.assertEqual(self.fetch(body, watch.fetch_news, "Tecnoblog", "https://e.com/feed"),
+        self.assertEqual(self.fetch(body, watch.fetch_news, sources.Feed("Tecnoblog", "https://e.com/feed")),
                          ["OpenAI launches a model"])
 
     def test_broad_feeds_keep_only_ai_and_software(self) -> None:
         body = atom(("A new restaurant opens", "https://e.com/1"), ("OpenAI launches a model", "https://e.com/2"))
-        self.assertEqual(self.fetch(body, watch.fetch_news, "Techmeme", "https://e.com/feed"),
-                         ["OpenAI launches a model"])
-        self.assertEqual(len(self.fetch(body, watch.fetch_news, "The Verge", "https://e.com/feed")), 2)
+        broad = sources.Feed("Techmeme", "https://e.com/feed", topic_filter=True)
+        self.assertEqual(self.fetch(body, watch.fetch_news, broad), ["OpenAI launches a model"])
+        focused = sources.Feed("The Verge", "https://e.com/feed")
+        self.assertEqual(len(self.fetch(body, watch.fetch_news, focused)), 2)
 
 
 class UpdateStateTest(WatchTest):

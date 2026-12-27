@@ -22,6 +22,8 @@ from datetime import datetime
 from html.parser import HTMLParser
 from urllib.parse import quote, unquote
 
+import sources
+
 BROWSER_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0 Safari/537.36")
 FETCH_TIMEOUT = 15
@@ -283,8 +285,8 @@ def _clean_list(xs, n: int) -> list[str]:
 
 def summarize_item(row: dict, model: str, base_url: str) -> dict:
     url = row.get("url") or ""
-    if row["source"].startswith("gh:"):
-        repo, tag = row["source"][3:], unquote(url.rsplit("/", 1)[-1])
+    if sources.is_release(row["source"]):
+        repo, tag = row["source"].removeprefix(sources.GITHUB), unquote(url.rsplit("/", 1)[-1])
         try:
             notes = release_notes(repo, tag)
         except Exception as exc:  # noqa: BLE001
@@ -305,7 +307,7 @@ def summarize_item(row: dict, model: str, base_url: str) -> dict:
         except Exception as exc:  # noqa: BLE001
             motivo = f"não consegui abrir o site ({type(exc).__name__})"
         discussion = ""
-        if row["source"] == "hn":
+        if row["source"] == sources.HACKER_NEWS:
             discussion = _safe(hn_discussion, row["key"]) or ""
         parts = [f"Título: {row.get('title')}", f"Fonte: {row.get('label')}"]
         if row.get("descricao"):

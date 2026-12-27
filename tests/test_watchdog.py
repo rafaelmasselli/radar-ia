@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-_spec = importlib.util.spec_from_file_location(
-    "whatsapp_watchdog", Path(__file__).resolve().parent.parent / "whatsapp_watchdog.py")
-watchdog = importlib.util.module_from_spec(_spec)
-sys.modules["whatsapp_watchdog"] = watchdog
-_spec.loader.exec_module(watchdog)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import whatsapp_watchdog as watchdog
 
 SP = ZoneInfo("America/Sao_Paulo")
 
