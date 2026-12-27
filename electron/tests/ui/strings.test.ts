@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { unreadTooltip } from "./strings.js";
+import { unreadTooltip } from "../../src/ui/strings.js";
 
 describe("unreadTooltip", () => {
   it("shows only the app name when everything is read", () => {

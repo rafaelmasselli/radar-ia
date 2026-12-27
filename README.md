@@ -35,23 +35,33 @@ notifications, and a local reader app with on-demand summaries from a local LLM.
               electron/ ── "Radar IA" desktop app: window, tray, unread badge, autostart
 ```
 
-| Path                    | What it is                                                                 |
-| ----------------------- | -------------------------------------------------------------------------- |
-| `sources.toml`          | Every source polled: edit this file to add or remove one.                   |
-| `topics.py`             | Study topics: keyword rules behind the "Estudo" filter.                    |
-| `sources.py`            | Loads and validates `sources.toml`; decides how each kind of source is treated. |
-| `ai_news_watch.py`      | Polls ~70 sources (lab blogs, GitHub releases, HN, Hugging Face, OpenRouter, news sites) and prints WhatsApp alerts. |
-| `ai_news_digest.py`     | Daily digest; owns the shared LLM enrichment cache.                        |
-| `radar_app.py`          | Local server: archive, enrichment loop, desktop notifications, JSON API.   |
-| `radar_ai.py`           | On-demand article, release and daily summaries.                            |
-| `relevance.py`          | Personal radar: rates each article 1–5 against the reader's focus ("Para mim"). |
-| `stories.py`            | Same-story grouping: folds one event covered by several outlets into one card. |
-| `radar.html`            | Reader UI (vanilla JS), served by `radar_app.py`.                          |
-| `openclaw_cli.py`       | Finds the OpenClaw CLI and its job ids (override with `OPENCLAW_NODE_DIR`, `OPENCLAW_ALERT_JOB_ID`, `OPENCLAW_DIGEST_JOB_ID`). |
-| `whatsapp_watchdog.py`  | Restarts the gateway when WhatsApp gets stuck, and re-runs a daily digest whose delivery was lost. |
-| `reddit-setup.sh`       | Wizard for Reddit API credentials (optional; Reddit is skipped without them). |
-| `electron/`             | Desktop shell in TypeScript (see below).                                   |
-| `deploy/`               | systemd units, AppArmor profile, menu entry template and `install.sh`.     |
+## Layout
+
+```
+server/                    Python, standard library only
+  sources.toml             every source polled: edit this file to add or remove one
+  src/
+    ai_news_watch.py       polls the sources and prints the WhatsApp alerts
+    ai_news_digest.py      daily digest; owns the shared LLM enrichment cache
+    radar_app.py           local server: archive, enrichment loop, desktop notifications, JSON API
+    radar_ai.py            on-demand article, release and daily summaries
+    relevance.py           personal radar: rates each article 1–5 against the reader's focus
+    stories.py             same-story grouping: one card per event covered by several outlets
+    sources.py             loads sources.toml and decides how each kind of source is treated
+    topics.py              keyword rules behind the "Estudo" and "Vídeos" topic filter
+    openclaw_cli.py        finds the OpenClaw CLI and its job ids
+    whatsapp_watchdog.py   restarts the gateway when WhatsApp gets stuck, re-runs a lost digest
+  tests/
+  web/radar.html           reader UI (vanilla JS)
+electron/                  desktop shell in TypeScript (see below)
+  src/
+  tests/
+deploy/                    install.sh, systemd units, AppArmor profile, menu entry, Reddit API wizard
+docs/                      screenshots
+```
+
+Runtime data (`radar.db`, `items.jsonl`, `state.json`, logs) and keys live at the root of the installed
+copy and are never committed.
 
 ## Install
 
@@ -62,7 +72,8 @@ The repo must live at `~/.openclaw/news-watch` (the systemd units and OpenClaw j
 ```
 
 It installs the systemd user units, builds the desktop app into `~/.local/opt/radar-ia`,
-and adds the menu entry. On Ubuntu 24.04+ it also prints a one-time `sudo` command that
+links the two scripts the OpenClaw jobs call to the root of the repo, and adds the menu entry.
+Run it again after a `git pull` to update everything. On Ubuntu 24.04+ it also prints a one-time `sudo` command that
 installs an AppArmor profile, so Electron can keep Chromium's sandbox enabled.
 
 Requirements: Python 3.12+ (3.14 for feeds compressed with zstd), Node.js 24, KDE Plasma (other desktops work without the
@@ -71,9 +82,12 @@ notification extras), Ollama with `gemma4:e4b` on an NVIDIA GPU, and the OpenCla
 Without OpenClaw on the machine, the server polls the sources itself every 15 minutes (no WhatsApp
 alerts or digest). Without Ollama, the reader shows the original titles and the feeds' own descriptions.
 
+Optional: `./deploy/reddit-setup.sh` sets up Reddit API credentials (Reddit is skipped without them), and
+`OPENCLAW_NODE_DIR`, `OPENCLAW_ALERT_JOB_ID` and `OPENCLAW_DIGEST_JOB_ID` override the OpenClaw defaults.
+
 ## Adding a source
 
-Add a line to the right section of `sources.toml`:
+Add a line to the right section of `server/sources.toml`:
 
 ```toml
 study = [
@@ -125,8 +139,8 @@ Same-event pairs join transitively. Until a pair has a verdict, only near-identi
 ## Tests
 
 ```sh
-python3 -m unittest discover -s tests   # unit tests (standard library only)
-ruff check                              # lint
+python3 -m unittest discover -s server/tests   # unit tests (standard library only)
+ruff check                                     # lint
 ```
 
 GitHub Actions runs both on every pull request, plus `npm run check` for the desktop app.
@@ -147,6 +161,7 @@ src/
   infra/             concrete adapters behind the ports
   ui/                Electron-facing classes: RadarApp, MainWindow, TrayController, AppBadge
   selftest.ts        offscreen end-to-end check
+tests/               unit tests, mirroring src/
 ```
 
 Design rules: UI classes depend on the interfaces in `core/ports.ts`, never on `infra/`;

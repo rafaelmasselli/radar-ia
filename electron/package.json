@@ -13,22 +13,21 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
     "start": "npm run build && electron .",
-    "test": "npm run build && node --test \"out/**/*.test.js\"",
+    "test": "tsc -p tsconfig.json && node --test \"out-test/tests/**/*.test.js\"",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "npm run format:check && npm run lint && npm test",
     "selftest": "npm run build && electron . --selftest=selftest.png",
-    "dist": "npm run check && electron-builder --linux dir"
+    "dist": "npm run check && npm run build && electron-builder --linux dir"
   },
   "build": {
     "appId": "local.radar-ia",
     "executableName": "radar-ia",
     "files": [
       "out/**/*.js",
-      "!out/**/*.test.js",
       "assets/**",
       "package.json"
     ],

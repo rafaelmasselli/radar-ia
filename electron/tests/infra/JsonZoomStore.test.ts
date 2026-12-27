@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 
-import { DEFAULT_ZOOM, MAX_ZOOM } from "../core/zoom.js";
-import { JsonZoomStore } from "./JsonZoomStore.js";
+import { DEFAULT_ZOOM, MAX_ZOOM } from "../../src/core/zoom.js";
+import { JsonZoomStore } from "../../src/infra/JsonZoomStore.js";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "radar-zoom-"));
 after(() => {

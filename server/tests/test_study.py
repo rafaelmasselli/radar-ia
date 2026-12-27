@@ -1,4 +1,4 @@
-"""Tests for the study feeds. Run from the repo root: python3 -m unittest discover -s tests"""
+"""Tests for the study feeds. Run from the repo root: python3 -m unittest discover -s server/tests"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import ai_news_watch as watch
 import sources

@@ -4,8 +4,8 @@
     "lib": ["ES2024", "DOM"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "rootDir": "src",
-    "outDir": "out",
+    "rootDir": ".",
+    "outDir": "out-test",
     "types": ["node"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -19,5 +19,5 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true
   },
-  "include": ["src"]
+  "include": ["src", "tests"]
 }

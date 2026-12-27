@@ -9,7 +9,7 @@ import {
   sanitizeZoom,
   zoomShortcut,
   type KeyInput,
-} from "./zoom.js";
+} from "../../src/core/zoom.js";
 
 function key(overrides: Partial<KeyInput>): KeyInput {
   return { type: "keyDown", key: "", code: "", control: true, alt: false, ...overrides };

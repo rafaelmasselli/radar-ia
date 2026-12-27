@@ -1,7 +1,8 @@
-# Tooling only: Radar IA runs from this folder and is not an installable package.
+# Tooling only: Radar IA runs from server/src and is not an installable package.
 [tool.ruff]
 line-length = 130
 target-version = "py312"
+src = ["server/src"]
 extend-exclude = ["electron"]
 
 [tool.ruff.lint]

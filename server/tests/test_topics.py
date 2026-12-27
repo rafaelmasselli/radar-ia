@@ -1,4 +1,4 @@
-"""Tests for topics.py. Run from the repo root: python3 -m unittest discover -s tests"""
+"""Tests for topics.py. Run from the repo root: python3 -m unittest discover -s server/tests"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import topics
 

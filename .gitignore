@@ -10,6 +10,10 @@ radar.db-*
 __pycache__/
 *.pyc
 
+# Links created by deploy/install.sh at the paths the OpenClaw jobs call
+/ai_news_watch.py
+/ai_news_digest.py
+
 # Credentials
 reddit.env
 .reddit-token.json
@@ -18,5 +22,6 @@ reddit.env
 # Electron build output
 electron/node_modules/
 electron/out/
+electron/out-test/
 electron/dist/
 electron/selftest.png

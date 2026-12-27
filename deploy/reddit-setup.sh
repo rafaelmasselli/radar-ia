@@ -260,7 +260,7 @@ if [[ -z "$token" ]]; then
   note "Resposta do Reddit: $(printf '%s' "$resp" | tr -d '\n' | head -c 300)"
   note "Confira o client ID e o secret e rode o assistente de novo (Enter mantém o que já foi salvo)."
   note "Se o app estiver aguardando aprovação do Reddit, rode de novo quando aprovarem."
-  SKIPPED+=("acesso ao Reddit não validado: rode ~/.openclaw/news-watch/reddit-setup.sh de novo")
+  SKIPPED+=("acesso ao Reddit não validado: rode ~/.openclaw/news-watch/deploy/reddit-setup.sh de novo")
 else
   posts=$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
     | curl -sS -m 20 -K - -A "$ua" "https://oauth.reddit.com/r/LocalLLaMA/hot?limit=5" 2>/dev/null \

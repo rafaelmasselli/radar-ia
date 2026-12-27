@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { UnreadSink } from "./ports.js";
-import { UnreadBroadcaster, parseUnreadCount } from "./unread.js";
+import type { UnreadSink } from "../../src/core/ports.js";
+import { UnreadBroadcaster, parseUnreadCount } from "../../src/core/unread.js";
 
 describe("parseUnreadCount", () => {
   it("reads the count prefixed to the title", () => {

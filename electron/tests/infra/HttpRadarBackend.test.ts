@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { ServiceManager } from "../core/ports.js";
-import { HttpRadarBackend, type HttpRadarBackendOptions } from "./HttpRadarBackend.js";
+import type { ServiceManager } from "../../src/core/ports.js";
+import {
+  HttpRadarBackend,
+  type HttpRadarBackendOptions,
+} from "../../src/infra/HttpRadarBackend.js";
 
 interface Call {
   readonly url: string;
