@@ -40,6 +40,7 @@ import radar_ai
 import relevance
 import sources
 import stories
+import topics
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("RADAR_PORT", "18795"))
@@ -47,6 +48,7 @@ APP_URL = f"http://{HOST}:{PORT}/"
 HTML_FILE = HERE / "radar.html"
 ICON_FILE = Path.home() / ".local/share/icons/hicolor/scalable/apps/radar-ia.svg"
 LOOP_SECONDS = 60
+AUTO_FETCH_SECONDS = 15 * 60   # same pace as the OpenClaw job
 ARCHIVE_DAYS = 90
 NOTIFY_MODES = {"todas", "destaques", "desligadas"}
 PROFILE_SETTING = "radar_profile"
@@ -55,7 +57,7 @@ STORY_DAYS = 14          # same-story pairs are checked over the reader's defaul
 
 wake = threading.Event()
 status_lock = threading.Lock()
-STATUS: dict = {"last_cycle": None, "gpu_ok": None, "pending": 0, "error": None, "fetching": False}
+STATUS: dict = {"last_cycle": None, "llm_ok": None, "pending": 0, "error": None, "fetching": False}
 
 
 def log(msg: str) -> None:
@@ -81,6 +83,8 @@ def db():
         CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
         CREATE TABLE IF NOT EXISTS ai_summary (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at TEXT);
     """)
+    if "summary" not in {column["name"] for column in con.execute("PRAGMA table_info(items)")}:
+        con.execute("ALTER TABLE items ADD COLUMN summary TEXT")      # databases created before feed summaries
     relevance.ensure_schema(con)
     stories.ensure_schema(con)
     return con
@@ -100,10 +104,10 @@ def sync_history(con) -> None:
     rows = watch.load_history()
     with con:
         con.executemany(
-            """INSERT OR IGNORE INTO items (id, source, label, key, title, url, published, seen_at, extra)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT OR IGNORE INTO items (id, source, label, key, title, url, published, seen_at, extra, summary)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             [(digest.item_id(r), r["source"], r.get("label"), r["key"], r.get("title"), r.get("url"),
-              r.get("published"), r["seen_at"], r.get("extra") or "") for r in rows])
+              r.get("published"), r["seen_at"], r.get("extra") or "", r.get("summary") or "") for r in rows])
         cutoff = (utcnow() - timedelta(days=ARCHIVE_DAYS)).isoformat(timespec="seconds")
         con.execute("DELETE FROM items WHERE seen_at < ? AND starred = 0", (cutoff,))
         con.execute("DELETE FROM enrich WHERE id NOT IN (SELECT id FROM items) AND updated_at < ?", (cutoff,))
@@ -125,7 +129,7 @@ def pending_articles(con) -> list[dict]:
 
 def top_up_stories(con) -> None:
     """Ask the local model about new same-story candidates, so repeated news folds into one card."""
-    if not digest.gpu_ok():
+    if not digest.llm_ready():
         return
     articles = [r for r in window_rows(con, STORY_DAYS) if r["kind"] == "article" and r.get("resumo")]
     try:
@@ -145,9 +149,9 @@ def cycle() -> None:
         if todo:
             digest.enrich_cached(todo)
         left = len(pending_articles(con))
-        gpu = digest.gpu_ok() if left else True
+        ready = digest.llm_ready() if left else True
         with status_lock:
-            STATUS.update(pending=left, gpu_ok=gpu)
+            STATUS.update(pending=left, llm_ok=ready)
         notify_new(con)
         top_up_ratings(con)
         top_up_stories(con)
@@ -348,7 +352,7 @@ def notify_new(con) -> None:
         ORDER BY COALESCE(e.importancia, 0) DESC, i.seen_at DESC""", (mark,))]
     # espera o resumo dos artigos novos (até 10 min) para a notificação já sair em PT-BR
     waiting = [r for r in rows if not sources.is_release(r["source"]) and not r["titulo_pt"]]
-    if waiting and STATUS.get("gpu_ok") is not False:
+    if waiting and digest.gpu_ok():
         oldest = min(r["seen_at"] for r in waiting)
         if utcnow() - datetime.fromisoformat(oldest) < timedelta(minutes=10):
             return
@@ -397,6 +401,8 @@ def load_rows(con, where: str = "", params: tuple | list = ()) -> list[dict]:
             r["tag"] = unquote((r["url"] or "").rsplit("/", 1)[-1]) or r["title"]
         elif r["categoria"] not in digest.CATEGORIES:
             r["categoria"] = digest.fallback_category(r)
+        if r["kind"] == "study":
+            r["topics"] = topics.classify(r["title"] or "", r["summary"] or "", sources.STUDY_TOPICS.get(r["source"]))
         r["pts"] = digest.prescore(r) if r["source"] == sources.HACKER_NEWS else None
         r["launch"] = sources.is_launch(r["source"])
         r["also"] = []
@@ -452,6 +458,7 @@ def list_items(days: int | None) -> dict:
     with status_lock:
         status = dict(STATUS)
     return {"items": rows, "status": status, "settings": settings, "days_ai": days_ai, "radar": radar,
+            "topics": topics.LABELS,
             "now": utcnow().isoformat(timespec="seconds"),
             "ui_version": int(HTML_FILE.stat().st_mtime)}
 
@@ -472,6 +479,8 @@ def _ai_lock(key: str) -> threading.Lock:
 def _check_llm() -> None:
     if not digest.gpu_ok():
         raise radar_ai.SummaryError("a GPU não está disponível agora (o Gemma na CPU travaria o PC)")
+    if not digest.llm_ready():
+        raise radar_ai.SummaryError("o modelo local não está respondendo (o Ollama está ligado?)")
 
 
 def _save_ai(con, key: str, data: dict) -> None:
@@ -585,7 +594,7 @@ def top_up_ratings(con) -> None:
     """Rate a batch of recent arrivals, so "Para mim" stays current without pressing the button."""
     profile = current_profile(con)
     backlog = radar_backlog(window_rows(con, TOP_UP_DAYS), profile)
-    if not backlog or not digest.gpu_ok():
+    if not backlog or not digest.llm_ready():
         return
     try:
         rated = RADAR.top_up(backlog, profile)
@@ -648,16 +657,45 @@ def set_star(item_id: str, starred: bool) -> None:
         con.close()
 
 
+def run_collector() -> None:
+    """Run ai_news_watch.py in its own process. Its output is the WhatsApp message, which has no reader here."""
+    subprocess.run([sys.executable, "-I", str(HERE / "ai_news_watch.py")], check=True, capture_output=True,
+                   timeout=300, env={**os.environ, "NEWS_WATCH_NO_LLM": "1"})   # the cycle asks for the summaries
+
+
+def fetch_due(last_attempt: float, now: float) -> bool:
+    """Whether the server should poll by itself: OpenClaw is not here and the last collection is old."""
+    if openclaw_cli.in_charge():
+        return False
+    try:
+        last_attempt = max(last_attempt, watch.STATE_FILE.stat().st_mtime)
+    except FileNotFoundError:
+        pass                              # first run
+    return now - last_attempt >= AUTO_FETCH_SECONDS
+
+
+def auto_fetch_loop() -> None:
+    last_attempt = 0.0
+    while True:
+        if fetch_due(last_attempt, time.time()):
+            last_attempt = time.time()
+            fetch_now()
+        time.sleep(LOOP_SECONDS)
+
+
 def fetch_now() -> None:
-    """Roda o job de alertas do OpenClaw agora (busca as fontes e avisa no WhatsApp)."""
+    """Busca as fontes agora: pelo job do OpenClaw (que avisa no WhatsApp) ou, sem ele, direto."""
     with status_lock:
         if STATUS["fetching"]:
             return
         STATUS["fetching"] = True
     try:
-        subprocess.run(openclaw_cli.command("automations", "run", openclaw_cli.ALERT_JOB_ID),
-                       capture_output=True, timeout=120)
-        time.sleep(15)                    # o job leva alguns segundos para gravar o histórico
+        if openclaw_cli.in_charge():
+            subprocess.run(openclaw_cli.command("automations", "run", openclaw_cli.ALERT_JOB_ID),
+                           capture_output=True, timeout=120)
+            time.sleep(15)                # o job leva alguns segundos para gravar o histórico
+        else:
+            run_collector()
     except Exception as exc:  # noqa: BLE001
         log(f"WARN fetch_now: {type(exc).__name__}: {exc}")
     finally:
@@ -759,6 +797,7 @@ def main() -> int:
     db().close()
     NOTIFIER = Notifier()
     threading.Thread(target=loop, daemon=True).start()
+    threading.Thread(target=auto_fetch_loop, daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     log(f"INFO servidor em {APP_URL}")
     server.serve_forever()

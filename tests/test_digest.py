@@ -35,6 +35,22 @@ class ClassificationTest(unittest.TestCase):
         self.assertEqual(digest.prescore(row("x")), 100)
 
 
+class LocalModelTest(unittest.TestCase):
+    def test_pages_are_not_downloaded_while_ollama_is_down(self) -> None:
+        with (tempfile.TemporaryDirectory() as folder, mock.patch.object(digest, "DB_FILE", Path(folder) / "radar.db"),
+              mock.patch.object(digest, "gpu_ok", return_value=True), mock.patch.object(digest, "log"),
+              mock.patch.object(digest.urllib.request, "urlopen", side_effect=OSError("refused")),
+              mock.patch.object(digest, "add_descriptions") as download):
+            self.assertFalse(digest.enrich_cached([row("x")]))
+        download.assert_not_called()
+
+    def test_feed_summary_replaces_a_missing_page_description(self) -> None:
+        articles = [row("a", summary="From the feed"), row("b", summary="From the feed"), row("c")]
+        with mock.patch.object(digest, "fetch_description", side_effect=["From the page", "", ""]):
+            digest.add_descriptions(articles)
+        self.assertEqual([r["descricao"] for r in articles], ["From the page", "From the feed", ""])
+
+
 class MessageTest(unittest.TestCase):
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()

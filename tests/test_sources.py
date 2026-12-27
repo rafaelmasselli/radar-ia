@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import sources
+import topics
 
 
 class CatalogFileTest(unittest.TestCase):
@@ -27,6 +28,9 @@ class CatalogFileTest(unittest.TestCase):
                 repeated = [v for v, n in Counter(getattr(f, field) for f in feeds).items() if n > 1]
                 self.assertEqual(repeated, [], section)
             self.assertEqual([f.name for f in feeds if not f.url.startswith("https://")], [])
+
+    def test_study_topics_exist(self) -> None:
+        self.assertEqual([f.name for f in sources.CATALOG.study if f.topic and f.topic not in topics.LABELS], [])
 
     def test_tag_filters_compile(self) -> None:
         for repo in sources.CATALOG.github:

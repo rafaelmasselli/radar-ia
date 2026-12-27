@@ -28,6 +28,7 @@ class Feed:
     url: str
     weight: int | None = None
     topic_filter: bool = False
+    topic: str | None = None   # study only: fallback topic, one of topics.LABELS
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,7 @@ def load_catalog(text: str) -> Catalog:
 
 CATALOG = load_catalog(Path(__file__).with_name("sources.toml").read_text(encoding="utf-8"))
 REPO_NAMES = {r.repo: r.name for r in CATALOG.github}
+STUDY_TOPICS = {f"{STUDY}{f.url}": f.topic for f in CATALOG.study}
 LAB_WEIGHTS = {f.name: f.weight for f in CATALOG.labs if f.weight is not None}
 
 

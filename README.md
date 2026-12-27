@@ -11,7 +11,7 @@ notifications, and a local reader app with on-demand summaries from a local LLM.
 - **~70 sources** polled every 15 minutes: lab blogs, GitHub releases, Hacker News, Hugging Face,
   OpenRouter and tech news sites.
 - **Study view** ("Estudo"): architecture, best practices and engineering case studies from ~40 blogs,
-  kept apart from the news (no alerts, digest or unread badge).
+  kept apart from the news (no alerts, digest or unread badge) and filtered by topic.
 - **Local LLM** (Ollama + Gemma on the GPU) for PT-BR titles, summaries and the daily digest.
 - **Personal radar**: rates every article 1–5 against a focus you write in plain text.
 - **Reader app** with keyboard shortcuts, favorites, unread tracking, and a desktop shell with
@@ -37,6 +37,7 @@ notifications, and a local reader app with on-demand summaries from a local LLM.
 | Path                    | What it is                                                                 |
 | ----------------------- | -------------------------------------------------------------------------- |
 | `sources.toml`          | Every source polled: edit this file to add or remove one.                   |
+| `topics.py`             | Study topics: keyword rules behind the "Estudo" filter.                    |
 | `sources.py`            | Loads and validates `sources.toml`; decides how each kind of source is treated. |
 | `ai_news_watch.py`      | Polls ~70 sources (lab blogs, GitHub releases, HN, Hugging Face, OpenRouter, news sites) and prints WhatsApp alerts. |
 | `ai_news_digest.py`     | Daily digest; owns the shared LLM enrichment cache.                        |
@@ -66,6 +67,9 @@ installs an AppArmor profile, so Electron can keep Chromium's sandbox enabled.
 Requirements: Python 3.12+ (3.14 for feeds compressed with zstd), Node.js 24, KDE Plasma (other desktops work without the
 notification extras), Ollama with `gemma4:e4b` on an NVIDIA GPU, and the OpenClaw gateway.
 
+Without OpenClaw on the machine, the server polls the sources itself every 15 minutes (no WhatsApp
+alerts or digest). Without Ollama, the reader shows the original titles and the feeds' own descriptions.
+
 ## Adding a source
 
 Add a line to the right section of `sources.toml`:
@@ -75,6 +79,9 @@ study = [
   { name = "Martin Fowler", url = "https://martinfowler.com/feed.atom" },
 ]
 ```
+
+In `study`, the optional `topic` is the fallback for articles whose title and description match no
+keyword in `topics.py`.
 
 The section decides the treatment: `labs` always alert, `news` and `reddit` alert only when very
 important, `study` goes to the "Estudo" view. A misspelled field fails the tests instead of being ignored.

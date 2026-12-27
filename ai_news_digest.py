@@ -59,6 +59,7 @@ LINKS_IN_SECTIONS = False     # True = link também nos itens fora dos destaques
 SECTION_MAX = 8               # notícias por seção; o resto fica no Radar IA
 META_FETCH_TIMEOUT = 8
 META_MAX_BYTES = 400_000
+LLM_PING_TIMEOUT = 3
 LLM_TIMEOUT = 600             # CPU é lento; com GPU leva segundos
 ENRICH_BATCH = 15            # itens por chamada ao LLM
 MAX_ATTEMPTS = 3             # item que o LLM ignora 3x fica só com o título original
@@ -189,7 +190,7 @@ def fetch_description(url: str) -> str:
 def add_descriptions(articles: list[dict]) -> None:
     with cf.ThreadPoolExecutor(max_workers=8) as pool:
         for r, desc in zip(articles, pool.map(lambda r: fetch_description(r["url"]), articles)):
-            r["descricao"] = desc
+            r["descricao"] = desc or r.get("summary") or ""
 
 
 # ---------------------------------------------------------------------------
@@ -309,6 +310,19 @@ def gpu_ok() -> bool:
         return False
 
 
+def llm_ready() -> bool:
+    """GPU de pé e Ollama respondendo. Evita baixar páginas para um modelo que não vai responder."""
+    if not gpu_ok():
+        return False
+    if BACKEND != "ollama":
+        return True
+    try:
+        with urllib.request.urlopen(f"{OLLAMA_URL}/api/version", timeout=LLM_PING_TIMEOUT):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
 def enrich_cached(articles: list[dict]) -> bool:
     """Aplica o cache e chama o LLM só para o que falta. True se algum item tem resumo."""
     if not articles:
@@ -325,8 +339,8 @@ def enrich_cached(articles: list[dict]) -> bool:
                      resumo=row["resumo"], categoria=row["categoria"], importancia=row["importancia"])
         elif not row or row["attempts"] < MAX_ATTEMPTS:
             pending.append(r)
-    if pending and not gpu_ok():
-        log(f"WARN gpu indisponível: {len(pending)} itens ficam sem resumo por enquanto")
+    if pending and not llm_ready():
+        log(f"WARN modelo indisponível: {len(pending)} itens ficam sem resumo por enquanto")
         pending = []
     now = datetime.now().astimezone().isoformat(timespec="seconds")
     for i in range(0, len(pending), ENRICH_BATCH):
