@@ -46,7 +46,7 @@ HOST = "127.0.0.1"
 PORT = int(os.environ.get("RADAR_PORT", "18795"))
 APP_URL = f"http://{HOST}:{PORT}/"
 HTML_FILE = HERE / "radar.html"
-ICON_FILE = Path.home() / ".local/share/icons/hicolor/scalable/apps/radar-ia.svg"
+ICON_FILE = HERE / "electron/assets/radar-ia.svg"
 LOOP_SECONDS = 60
 AUTO_FETCH_SECONDS = 15 * 60   # same pace as the OpenClaw job
 ARCHIVE_DAYS = 90
@@ -731,7 +731,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/":
             return self._send(200, HTML_FILE.read_bytes(), "text/html; charset=utf-8")
-        if url.path == "/icon.svg" and ICON_FILE.exists():
+        if url.path == "/icon.svg":
             return self._send(200, ICON_FILE.read_bytes(), "image/svg+xml")
         if url.path == "/api/ping":
             return self._json({"ok": True})
