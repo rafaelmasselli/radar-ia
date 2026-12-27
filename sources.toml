@@ -100,7 +100,7 @@ study = [
   { name = "Akita on Rails", url = "https://akitaonrails.com/index.xml" },
 ]
 
-# YouTube channels, shown in "Estudo" with the "Vídeos" filter. Shorts are left out. "channel" is the
+# YouTube channels: study material too, but in the reader's "Vídeos" view. Shorts are left out. "channel" is the
 # "UC…" id: on the channel page, "Share channel" > "Copy channel ID".
 videos = [
   { name = "NVIDIA Developer", channel = "UCBHcMCGaiJhv-ESTcWGJPcw", topic = "ia" },

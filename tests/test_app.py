@@ -92,7 +92,7 @@ class ReaderRowsTest(AppTest):
         self.addCleanup(con.close)
         self.assertEqual([(r["title"], r["read"], r["summary"]) for r in app.load_rows(con)], [("Old", 1, None)])
 
-    def test_videos_get_their_own_filter(self) -> None:
+    def test_videos_are_marked_and_use_the_channel_topic(self) -> None:
         source = sources.STUDY + sources.CATALOG.videos[0].url
         self.patch(app.watch, "load_history", lambda: [
             self.history(source, "Kafka 101"), self.history(source, "Untitled", summary="Our interview books")])
@@ -101,8 +101,8 @@ class ReaderRowsTest(AppTest):
         con.close()
         data = app.list_items(14)
         self.assertEqual({r["title"]: r["topics"] for r in data["items"]},
-                         {"Kafka 101": ["video", "dados"], "Untitled": ["video", "ia"]})   # "ia": the channel's topic
-        self.assertIn("video", data["topics"])
+                         {"Kafka 101": ["dados"], "Untitled": ["ia"]})   # "ia": the channel's topic
+        self.assertTrue(all(r["video"] for r in data["items"]))
 
     def test_summary_and_topics_reach_the_reader(self) -> None:
         rows = [self.history("study:x", "Kafka 101", summary="All about logs"), self.history("news:x", "Kafka news")]

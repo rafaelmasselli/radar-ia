@@ -10,7 +10,6 @@ from __future__ import annotations
 import re
 
 OTHER = "outros"
-VIDEO = "video"   # a format rather than a subject: the reader adds it to every video
 
 # id -> label shown in the reader (also the display order)
 LABELS = {
@@ -23,9 +22,6 @@ LABELS = {
     "carreira": "Carreira e time",
     OTHER: "Outros",
 }
-
-# Everything the "Estudo" filter offers
-FILTERS = {VIDEO: "Vídeos", **LABELS}
 
 # Matched as whole words, ignoring case; "\w*" accepts endings (e.g. "scaling", "scalable").
 KEYWORDS = {
