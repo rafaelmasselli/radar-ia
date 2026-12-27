@@ -10,8 +10,9 @@ notifications, and a local reader app with on-demand summaries from a local LLM.
 
 - **~70 sources** polled every 15 minutes: lab blogs, GitHub releases, Hacker News, Hugging Face,
   OpenRouter and tech news sites.
-- **Study view** ("Estudo"): architecture, best practices and engineering case studies from ~40 blogs,
-  kept apart from the news (no alerts, digest or unread badge) and filtered by topic.
+- **Study view** ("Estudo"): architecture, best practices and engineering case studies from ~40 blogs
+  and, under "Vídeos", 12 YouTube channels. Kept apart from the news (no alerts, digest or unread
+  badge) and filtered by topic.
 - **Local LLM** (Ollama + Gemma on the GPU) for PT-BR titles, summaries and the daily digest.
 - **Personal radar**: rates every article 1–5 against a focus you write in plain text.
 - **Reader app** with keyboard shortcuts, favorites, unread tracking, and a desktop shell with
@@ -80,11 +81,19 @@ study = [
 ]
 ```
 
-In `study`, the optional `topic` is the fallback for articles whose title and description match no
+A YouTube channel goes in `videos`, with the channel's "UC…" id instead of a URL:
+
+```toml
+videos = [
+  { name = "GOTO Conferences", channel = "UCs_tLP3AiwYKwdUHpltJPuA" },
+]
+```
+
+In `study` and `videos`, the optional `topic` is the fallback for articles whose title and description match no
 keyword in `topics.py`.
 
 The section decides the treatment: `labs` always alert, `news` and `reddit` alert only when very
-important, `study` goes to the "Estudo" view. A misspelled field fails the tests instead of being ignored.
+important, `study` goes to the "Estudo" view and `videos` to "Vídeos". A misspelled field fails the tests instead of being ignored.
 
 ## Personal radar ("Para mim")
 

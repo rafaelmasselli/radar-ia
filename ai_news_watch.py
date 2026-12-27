@@ -122,8 +122,11 @@ LOG_FILE = STATE_DIR / "news-watch.log"
 LOCK_FILE = STATE_DIR / ".lock"
 
 ATOM = "{http://www.w3.org/2005/Atom}"
+MEDIA = "{http://search.yahoo.com/mrss/}"
 # onde os feeds põem a descrição: primeiro os campos de resumo, depois o texto completo
 SUMMARY_TAGS = ("description", f"{ATOM}summary", "{http://purl.org/rss/1.0/modules/content/}encoded", f"{ATOM}content")
+VIDEO_SUMMARY_TAG = f"{MEDIA}group/{MEDIA}description"        # YouTube
+VIDEO_NOISE_RE = re.compile(r"^.*(?:https?://|\b\d?\d:\d\d\b).*$", re.MULTILINE)   # propaganda, links e capítulos
 SUMMARY_CHARS = 240
 SUMMARY_MIN_CHARS = 20          # menos que isso é ruído (ex.: "Comments", no Lobsters)
 FEED_FOOTER_RE = re.compile(r"\s*The post .{1,300}? (?:appeared first on|first appeared on) .*$")
@@ -203,6 +206,7 @@ def clean(text: str | None) -> str:
 def feed_summary(node: ET.Element, title: str) -> str:
     """Descrição do item em texto puro, cortada em SUMMARY_CHARS; vazia se não acrescentar nada ao título."""
     raw = next((text for tag in SUMMARY_TAGS if (text := clean(node.findtext(tag)))), "")
+    raw = raw or clean(VIDEO_NOISE_RE.sub("", node.findtext(VIDEO_SUMMARY_TAG) or ""))
     text = re.sub(r"<(script|style)\b.*?</\1>|<[^>]*>", " ", raw[:50_000], flags=re.IGNORECASE)
     text = FEED_FOOTER_RE.sub("", clean(html.unescape(text)))
     if len(text) < SUMMARY_MIN_CHARS or text.casefold() == title.casefold():
@@ -263,15 +267,16 @@ def fetch_news(feed: sources.Feed) -> list[Item]:
     return items
 
 
-def fetch_study(feed: sources.Feed) -> list[Item]:
-    return parse_feed(f"{sources.STUDY}{feed.url}", feed.name, http_get(feed.url))
+def fetch_study(feed: sources.Feed | sources.Channel) -> list[Item]:
+    items = parse_feed(f"{sources.STUDY}{feed.url}", feed.name, http_get(feed.url))
+    return [i for i in items if not (sources.is_video(i.source) and "/shorts/" in i.url)]
 
 
-def due_study_feeds(state: dict) -> list[sources.Feed]:
+def due_study_feeds(state: dict) -> list[sources.Feed | sources.Channel]:
     """Fontes de estudo nunca coletadas ou coletadas há mais de STUDY_INTERVAL."""
     checked = state.get("study_checked", {})
     cutoff = now_utc() - STUDY_INTERVAL
-    return [feed for feed in sources.CATALOG.study
+    return [feed for feed in sources.CATALOG.study_feeds
             if (ts := checked.get(f"{sources.STUDY}{feed.url}")) is None or datetime.fromisoformat(ts) <= cutoff]
 
 
@@ -426,7 +431,7 @@ def fetch_hn() -> list[Item]:
     return items
 
 
-def collect(study_feeds: list[sources.Feed]) -> tuple[dict[str, list[Item]], list[str]]:
+def collect(study_feeds: list[sources.Feed | sources.Channel]) -> tuple[dict[str, list[Item]], list[str]]:
     """Retorna (itens por fonte, fontes que falharam)."""
     catalog = sources.CATALOG
     jobs = {f"{sources.LAB}{f.url}": (fetch_lab, f) for f in catalog.labs}

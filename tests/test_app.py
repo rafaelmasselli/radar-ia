@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import radar_app as app
+import sources
 
 NOW = 1_800_000_000.0
 
@@ -90,6 +91,18 @@ class ReaderRowsTest(AppTest):
         con = app.db()       # a second start must not try to add it again
         self.addCleanup(con.close)
         self.assertEqual([(r["title"], r["read"], r["summary"]) for r in app.load_rows(con)], [("Old", 1, None)])
+
+    def test_videos_are_marked_and_use_the_channel_topic(self) -> None:
+        source = sources.STUDY + sources.CATALOG.videos[0].url
+        self.patch(app.watch, "load_history", lambda: [
+            self.history(source, "Kafka 101"), self.history(source, "Untitled", summary="Our interview books")])
+        con = app.db()
+        app.sync_history(con)
+        con.close()
+        data = app.list_items(14)
+        self.assertEqual({r["title"]: r["topics"] for r in data["items"]},
+                         {"Kafka 101": ["dados"], "Untitled": ["ia"]})   # "ia": the channel's topic
+        self.assertTrue(all(r["video"] for r in data["items"]))
 
     def test_summary_and_topics_reach_the_reader(self) -> None:
         rows = [self.history("study:x", "Kafka 101", summary="All about logs"), self.history("news:x", "Kafka news")]

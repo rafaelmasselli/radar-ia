@@ -307,6 +307,7 @@ const VIEWS = [
   { id: "modelos",   label: "Modelos novos" },
   { sep: true },
   { id: "estudo",    label: "Estudo", title: "Estudo: arquitetura e boas práticas" },
+  { id: "videos",    label: "Vídeos", title: "Vídeos para estudar" },
   { id: "favoritos", label: "Favoritos" },
 ];
 // Static stroke icons (trusted markup, never built from data).
@@ -451,7 +452,8 @@ async function load(opts = {}) {
 function matchesView(it, view) {
   switch (view) {
     case "tudo": return it.kind !== "study";
-    case "estudo": return it.kind === "study";
+    case "estudo": return it.kind === "study" && !it.video;
+    case "videos": return !!it.video;
     case "paramim": return it.kind === "article" && personalScore(it) >= PERSONAL_MIN;
     case "destaques": return it.kind === "article" && (it.importancia || 0) >= 4;
     case "releases": return it.kind === "release";
@@ -465,8 +467,9 @@ function matchesQuery(it) {
   const hay = [it.titulo_pt, it.title, it.resumo, it.label, it.repo_name, it.descricao, it.summary].join(" ").toLowerCase();
   return S.q.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
 }
-// The topic filter exists only in "Estudo"; an unknown stored topic means no filter.
-const activeTopic = () => (S.view === "estudo" && Object.hasOwn(S.topics, S.topic) ? S.topic : "");
+// The topic filter exists only in "Estudo" and "Vídeos"; an unknown stored topic means no filter.
+const isStudyView = () => S.view === "estudo" || S.view === "videos";
+const activeTopic = () => (isStudyView() && Object.hasOwn(S.topics, S.topic) ? S.topic : "");
 function inCurrentList(it) {
   const topic = activeTopic();
   return matchesView(it, S.view) && (!topic || it.topics.includes(topic));
@@ -588,7 +591,7 @@ function dayHeader(day) {
   return el("header", { class: "day" },
     el("h2", { text: relative ? label : capitalize(longDate(day)) }),
     relative ? el("span", { class: "date", text: longDate(day) }) : null,
-    S.view === "estudo" ? null : el("button", { class: "textbtn", title: "Panorama do dia escrito pelo modelo local", onclick: () => toggleDay(day) },
+    isStudyView() ? null : el("button", { class: "textbtn", title: "Panorama do dia escrito pelo modelo local", onclick: () => toggleDay(day) },
       st.loading ? "Resumindo o dia…" : has ? (open ? "Ocultar resumo do dia" : "Ver resumo do dia") : "Resumo do dia"));
 }
 function dayPanel(day) {
@@ -730,9 +733,9 @@ function renderList() {
 
 function renderTopics() {
   const bar = document.getElementById("topics");
-  bar.hidden = S.view !== "estudo";
+  bar.hidden = !isStudyView();
   if (bar.hidden) return;
-  const study = S.items.filter((it) => it.kind === "study"), current = activeTopic();
+  const study = S.items.filter((it) => matchesView(it, S.view)), current = activeTopic();
   const chip = (id, label, count) => el("button", { type: "button", "data-topic": id, "aria-pressed": String(current === id) },
     label, el("small", { text: count }));
   bar.replaceChildren(chip("", "Todos", study.length), ...Object.entries(S.topics)

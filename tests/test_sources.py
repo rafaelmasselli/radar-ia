@@ -22,7 +22,7 @@ class CatalogFileTest(unittest.TestCase):
             self.assertTrue(getattr(sources.CATALOG, section), section)
 
     def test_feeds_are_unique_and_use_https(self) -> None:
-        for section in ("labs", "news", "study"):
+        for section in ("labs", "news", "study", "videos"):
             feeds = getattr(sources.CATALOG, section)
             for field in ("name", "url"):
                 repeated = [v for v, n in Counter(getattr(f, field) for f in feeds).items() if n > 1]
@@ -30,7 +30,10 @@ class CatalogFileTest(unittest.TestCase):
             self.assertEqual([f.name for f in feeds if not f.url.startswith("https://")], [])
 
     def test_study_topics_exist(self) -> None:
-        self.assertEqual([f.name for f in sources.CATALOG.study if f.topic and f.topic not in topics.LABELS], [])
+        self.assertEqual([f.name for f in sources.CATALOG.study_feeds if f.topic and f.topic not in topics.LABELS], [])
+
+    def test_channels_use_the_id_not_the_handle(self) -> None:
+        self.assertEqual([c.name for c in sources.CATALOG.videos if not re.fullmatch(r"UC[\w-]{22}", c.channel)], [])
 
     def test_tag_filters_compile(self) -> None:
         for repo in sources.CATALOG.github:
@@ -64,6 +67,10 @@ class KindTest(unittest.TestCase):
         for source, treatment in expected.items():
             self.assertEqual((sources.kind(source), sources.is_launch(source), sources.is_high_volume(source)),
                              treatment, source)
+
+    def test_only_youtube_study_feeds_are_videos(self) -> None:
+        self.assertTrue(all(sources.is_video(sources.STUDY + c.url) for c in sources.CATALOG.videos))
+        self.assertFalse(any(sources.is_video(sources.STUDY + f.url) for f in sources.CATALOG.study))
 
     def test_repo_name_falls_back_to_the_repo(self) -> None:
         self.assertEqual(sources.repo_name("ollama/ollama"), "Ollama")

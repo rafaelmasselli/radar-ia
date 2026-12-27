@@ -18,6 +18,7 @@ HUGGING_FACE = "hf:"
 REDDIT = "reddit:"
 HACKER_NEWS = "hn"
 OPENROUTER = "openrouter"
+YOUTUBE_FEED = "https://www.youtube.com/feeds/videos.xml?channel_id="
 
 DEFAULT_WEIGHT = 100
 
@@ -29,6 +30,18 @@ class Feed:
     weight: int | None = None
     topic_filter: bool = False
     topic: str | None = None   # study only: fallback topic, one of topics.LABELS
+
+
+@dataclass(frozen=True)
+class Channel:
+    """A YouTube channel: study material that is a video."""
+    name: str
+    channel: str   # the "UC…" id, not the @handle
+    topic: str | None = None
+
+    @property
+    def url(self) -> str:
+        return f"{YOUTUBE_FEED}{self.channel}"
 
 
 @dataclass(frozen=True)
@@ -55,12 +68,17 @@ class Catalog:
     labs: tuple[Feed, ...]
     news: tuple[Feed, ...]
     study: tuple[Feed, ...]
+    videos: tuple[Channel, ...]
     github: tuple[Repo, ...]
     hugging_face: tuple[Organization, ...]
     reddit: tuple[Subreddit, ...]
 
+    @property
+    def study_feeds(self) -> tuple[Feed | Channel, ...]:
+        return self.study + self.videos
 
-ENTRY_TYPES = {"labs": Feed, "news": Feed, "study": Feed, "github": Repo,
+
+ENTRY_TYPES = {"labs": Feed, "news": Feed, "study": Feed, "videos": Channel, "github": Repo,
                "hugging_face": Organization, "reddit": Subreddit}
 
 
@@ -80,7 +98,7 @@ def load_catalog(text: str) -> Catalog:
 
 CATALOG = load_catalog(Path(__file__).with_name("sources.toml").read_text(encoding="utf-8"))
 REPO_NAMES = {r.repo: r.name for r in CATALOG.github}
-STUDY_TOPICS = {f"{STUDY}{f.url}": f.topic for f in CATALOG.study}
+STUDY_TOPICS = {f"{STUDY}{f.url}": f.topic for f in CATALOG.study_feeds}
 LAB_WEIGHTS = {f.name: f.weight for f in CATALOG.labs if f.weight is not None}
 
 
@@ -95,6 +113,10 @@ def is_release(source: str) -> bool:
 def is_study(source: str) -> bool:
     """Study material has its own view and is kept out of every news feature."""
     return source.startswith(STUDY)
+
+
+def is_video(source: str) -> bool:
+    return source.startswith(f"{STUDY}{YOUTUBE_FEED}")
 
 
 def is_launch(source: str) -> bool:

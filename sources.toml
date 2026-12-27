@@ -100,6 +100,23 @@ study = [
   { name = "Akita on Rails", url = "https://akitaonrails.com/index.xml" },
 ]
 
+# YouTube channels: study material too, but in the reader's "Vídeos" view. Shorts are left out. "channel" is the
+# "UC…" id: on the channel page, "Share channel" > "Copy channel ID".
+videos = [
+  { name = "NVIDIA Developer", channel = "UCBHcMCGaiJhv-ESTcWGJPcw", topic = "ia" },
+  { name = "Google for Developers", channel = "UC_x5XG1OV2P6uZZ5FSM9Ttw" },
+  { name = "Google Cloud Tech", channel = "UCJS9pqu9BzkAMNTmzNMNhvg", topic = "infra" },
+  { name = "Google DeepMind", channel = "UCP7jMXSY2xbc3KCAE0MHQ-A", topic = "ia" },
+  { name = "AWS Events", channel = "UCdoadna9HFHsxXWhafhNvKw", topic = "infra" },
+  { name = "Microsoft Developer", channel = "UCsMica-v34Irf9KVTh6xx-g" },
+  { name = "Anthropic", channel = "UCrDwWp7EBBv4NwvScIpBDOA", topic = "ia" },
+  { name = "OpenAI", channel = "UCXZCJLdBC09xxGZ6gcdrc6A", topic = "ia" },
+  { name = "Andrej Karpathy", channel = "UCXUPKJO5MZQN11PqgIvyuvQ", topic = "ia" },
+  { name = "InfoQ", channel = "UCkQX1tChV7Z7l1LFF4L9j_g", topic = "arquitetura" },
+  { name = "GOTO Conferences", channel = "UCs_tLP3AiwYKwdUHpltJPuA", topic = "arquitetura" },
+  { name = "ByteByteGo", channel = "UCZgt6AzoyjslHTC9dz0UoTw", topic = "system-design" },
+]
+
 # GitHub releases (pre-releases are skipped). "tags" is an optional regex on the release tag, to drop
 # internal tags and helper SDKs.
 github = [
