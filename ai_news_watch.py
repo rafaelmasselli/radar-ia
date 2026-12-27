@@ -82,7 +82,71 @@ NEWS_FEEDS: list[tuple[str, str]] = [
     ("Lobsters", "https://lobste.rs/t/ai.rss"),
     ("BigQuery", "https://cloud.google.com/feeds/bigquery-release-notes.xml"),
     ("dbt", "https://docs.getdbt.com/blog/rss.xml"),
+    ("The New Stack", "https://thenewstack.io/feed/"),
+    ("Wired", "https://www.wired.com/feed/tag/ai/latest/rss"),
+    ("The Register", "https://www.theregister.com/software/ai_ml/headlines.atom"),
+    ("The Guardian", "https://www.theguardian.com/technology/artificialintelligenceai/rss"),
+    ("IEEE Spectrum", "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss"),
+    ("MarkTechPost", "https://www.marktechpost.com/feed/"),
+    ("TLDR AI", "https://tldr.tech/api/rss/ai"),
+    ("Microsoft Research", "https://www.microsoft.com/en-us/research/feed/"),
+    ("AWS News", "https://aws.amazon.com/blogs/aws/feed/"),
+    ("Núcleo", "https://nucleo.jor.br/rss/"),
+    ("BleepingComputer", "https://www.bleepingcomputer.com/feed/"),
+    ("The Hacker News", "https://feeds.feedburner.com/TheHackersNews"),
+    ("Krebs on Security", "https://krebsonsecurity.com/feed/"),
 ]
+
+# Material de estudo: arquitetura, boas práticas e casos reais de engenharia.
+# Aparece só na aba "Estudo" do Radar: não vai para WhatsApp, digest nem notificações.
+STUDY_PREFIX = "study:"
+STUDY_FEEDS: list[tuple[str, str]] = [
+    # arquitetura, system design e boas práticas
+    ("Martin Fowler", "https://martinfowler.com/feed.atom"),
+    ("Microservices.io", "https://microservices.io/feed.xml"),
+    ("InfoQ Arquitetura", "https://feed.infoq.com/architecture-design/"),
+    ("AWS Architecture", "https://aws.amazon.com/blogs/architecture/feed/"),
+    ("Azure Architecture", "https://techcommunity.microsoft.com/t5/s/gxcuf89792/rss/board?board.id=AzureArchitectureBlog"),
+    ("ByteByteGo", "https://blog.bytebytego.com/feed"),
+    ("System Design Newsletter", "https://newsletter.systemdesign.one/feed"),
+    ("Architecture Weekly", "https://www.architecture-weekly.com/feed"),
+    ("Milan Jovanović", "https://www.milanjovanovic.tech/rss.xml"),
+    ("Pragmatic Engineer", "https://newsletter.pragmaticengineer.com/feed"),
+    ("Refactoring", "https://refactoring.fm/feed"),
+    ("All Things Distributed", "https://www.allthingsdistributed.com/atom.xml"),
+    ("Marc Brooker", "https://brooker.co.za/blog/rss.xml"),
+    ("Murat Demirbas", "https://muratbuffalo.blogspot.com/feeds/posts/default"),
+    ("CNCF", "https://www.cncf.io/feed/"),
+    ("Stack Overflow", "https://stackoverflow.blog/feed/"),
+    # casos reais de engenharia
+    ("Netflix Tech", "https://netflixtechblog.com/feed"),
+    ("Cloudflare", "https://blog.cloudflare.com/rss/"),
+    ("Meta Engineering", "https://engineering.fb.com/feed/"),
+    ("Dropbox Tech", "https://dropbox.tech/feed"),
+    ("Spotify Engineering", "https://engineering.atspotify.com/feed/"),
+    ("Airbnb Tech", "https://airbnb.tech/feed/"),
+    ("Pinterest Engineering", "https://medium.com/feed/pinterest-engineering"),
+    ("Shopify Engineering", "https://shopify.engineering/blog.atom"),
+    ("Slack Engineering", "https://slack.engineering/feed/"),
+    ("Grab Tech", "https://engineering.grab.com/feed.xml"),
+    ("Datadog Engineering", "https://www.datadoghq.com/blog/engineering/index.xml"),
+    ("PlanetScale", "https://planetscale.com/blog/feed.atom"),
+    # IA e dados na prática
+    ("NVIDIA Developer", "https://developer.nvidia.com/blog/feed/"),
+    ("Eugene Yan", "https://eugeneyan.com/rss/"),
+    ("Sebastian Raschka", "https://magazine.sebastianraschka.com/feed"),
+    ("Hamel Husain", "https://hamel.dev/index.xml"),
+    ("Towards Data Science", "https://towardsdatascience.com/feed"),
+    ("AWS Big Data", "https://aws.amazon.com/blogs/big-data/feed/"),
+    # Brasil
+    ("Nubank", "https://building.nubank.com/feed/"),
+    ("Alura", "https://www.alura.com.br/artigos/rss"),
+    ("Akita on Rails", "https://akitaonrails.com/index.xml"),
+]
+STUDY_INTERVAL = timedelta(hours=6)     # feeds grandes e de baixa frequência: não a cada 15 min
+STUDY_MAX_AGE = timedelta(days=180)     # estudo não envelhece como notícia
+STUDY_MAX_PER_FEED = 10                 # por coleta; na 1ª, traz os mais recentes de cada fonte
+
 # feeds de assunto amplo: só entram títulos de IA/software (mesmos filtros do HN)
 NEWS_TOPIC_FILTER = {"Techmeme"}
 MAX_GATED_PER_DAY = 8   # teto diário de alertas no WhatsApp vindos de fontes de volume
@@ -310,6 +374,29 @@ def fetch_news(label: str, url: str) -> list[Item]:
     return items
 
 
+def fetch_study(label: str, url: str) -> list[Item]:
+    return parse_feed(f"{STUDY_PREFIX}{url}", label, http_get(url))
+
+
+def due_study_feeds(state: dict) -> list[tuple[str, str]]:
+    """Fontes de estudo nunca coletadas ou coletadas há mais de STUDY_INTERVAL."""
+    checked = state.get("study_checked", {})
+    cutoff = now_utc() - STUDY_INTERVAL
+    return [(label, url) for label, url in STUDY_FEEDS
+            if (ts := checked.get(f"{STUDY_PREFIX}{url}")) is None or datetime.fromisoformat(ts) <= cutoff]
+
+
+def pick_study(items: list[Item]) -> list[Item]:
+    """Os itens de estudo que entram no Radar: os mais recentes de cada fonte, até STUDY_MAX_AGE."""
+    cutoff = now_utc() - STUDY_MAX_AGE
+    by_source: dict[str, list[Item]] = {}
+    for i in items:
+        if i.source.startswith(STUDY_PREFIX) and (i.published_dt() or now_utc()) >= cutoff:
+            by_source.setdefault(i.source, []).append(i)
+    return [i for group in by_source.values()
+            for i in sorted(group, key=lambda i: i.published or "", reverse=True)[:STUDY_MAX_PER_FEED]]
+
+
 def _fmt_ctx(n) -> str:
     if not isinstance(n, int) or n <= 0:
         return ""
@@ -448,12 +535,13 @@ def fetch_hn() -> list[Item]:
     return items
 
 
-def collect() -> tuple[dict[str, list[Item]], list[str]]:
+def collect(study_feeds: list[tuple[str, str]]) -> tuple[dict[str, list[Item]], list[str]]:
     """Retorna (itens por fonte, fontes que falharam)."""
     jobs = {f"feed:{url}": (fetch_feed, label, url) for label, url in FEEDS}
     jobs |= {f"gh:{repo}": (fetch_github, repo) for repo in GITHUB_REPOS}
     jobs["hn"] = (fetch_hn,)
     jobs |= {f"news:{url}": (fetch_news, label, url) for label, url in NEWS_FEEDS}
+    jobs |= {f"{STUDY_PREFIX}{url}": (fetch_study, label, url) for label, url in study_feeds}
     jobs["openrouter"] = (fetch_openrouter,)
     jobs |= {f"hf:{org}": (fetch_hf, org, likes) for org, likes in HF_ORGS.items()}
     if reddit_creds():
@@ -557,6 +645,8 @@ def recent_for_digest(rows: list[dict]) -> list[dict]:
     out = []
     seen: set[tuple[str, str]] = set()
     for r in rows:
+        if r["source"].startswith(STUDY_PREFIX):
+            continue
         # Item semeado entra no digest só se a própria data for das últimas 24h.
         when = r.get("published") or r["seen_at"]
         ident = (r["source"], r["key"])
@@ -706,35 +796,42 @@ def main() -> int:
         return 0
 
     started = time.monotonic()
-    results, failed = collect()
-    total_sources = (len(FEEDS) + len(GITHUB_REPOS) + 1 + len(NEWS_FEEDS) + 1 + len(HF_ORGS)
+    state = load_state()
+    study_feeds = due_study_feeds(state)
+    results, failed = collect(study_feeds)
+    total_sources = (len(FEEDS) + len(GITHUB_REPOS) + 1 + len(NEWS_FEEDS) + 1 + len(HF_ORGS) + len(study_feeds)
                      + (len(REDDIT_SUBS) if reddit_creds() else 0))
     if not results:
         print(f"ai_news_watch: todas as {total_sources} fontes falharam; ver {LOG_FILE}",
               file=sys.stderr)
         return 1
 
-    state = load_state()
     alert, quiet = update_state(state, results)
+    study = pick_study(alert + quiet)
+    alert = [i for i in alert if not i.source.startswith(STUDY_PREFIX)]
+    quiet = [i for i in quiet if not i.source.startswith(STUDY_PREFIX)]
+    checked_at = now_utc().isoformat(timespec="seconds")
+    state.setdefault("study_checked", {}).update(
+        {src: checked_at for src in results if src.startswith(STUDY_PREFIX)})
 
     if args.dry_run:
         os.environ["NEWS_WATCH_NO_LLM"] = "1"
         to_send = select_alerts(state, alert, {})
         print(format_message(to_send) if to_send else "NO_REPLY")
         print(f"\n[dry-run] fontes ok={len(results)} falhas={failed} "
-              f"alertas={len(alert)} silenciosos={len(quiet)} "
+              f"alertas={len(alert)} silenciosos={len(quiet)} estudo={len(study)} "
               f"({time.monotonic() - started:.1f}s)", file=sys.stderr)
         return 0
 
     cutoff = now_utc() - DIGEST_WINDOW
     quiet_recent = [i for i in quiet if i.published_dt() and i.published_dt() >= cutoff]
-    append_history(alert + quiet_recent)
+    append_history(alert + quiet_recent + study)
     write_digest_file(recent_for_digest(prune_history(load_history())))
     enrich = enrich_items(alert)
     to_send = select_alerts(state, alert, enrich)
     atomic_write(STATE_FILE, json.dumps(state, ensure_ascii=False, indent=1))
     log(f"INFO ok={len(results)} failed={len(failed)} alert={len(alert)} sent={len(to_send)} "
-        f"quiet={len(quiet)} {time.monotonic() - started:.1f}s")
+        f"quiet={len(quiet)} study={len(study)} {time.monotonic() - started:.1f}s")
 
     print(format_message(to_send, enrich) if to_send else "NO_REPLY")
     return 0

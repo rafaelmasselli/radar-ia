@@ -130,7 +130,7 @@ def pending_articles(con) -> list[dict]:
         SELECT i.* FROM items i LEFT JOIN enrich e ON e.id = i.id
         WHERE i.source NOT LIKE 'gh:%' AND e.titulo_pt IS NULL
           AND COALESCE(e.attempts, 0) < {digest.MAX_ATTEMPTS}
-        ORDER BY i.seen_at DESC LIMIT 60""").fetchall()
+        ORDER BY i.source LIKE '{watch.STUDY_PREFIX}%', i.seen_at DESC LIMIT 60""").fetchall()
     return [dict(r) for r in rows]
 
 
@@ -353,9 +353,10 @@ def notify_new(con) -> None:
     if not newest or newest <= mark:
         return
     mode = get_setting(con, "notify_mode", "todas")
-    rows = [dict(r) for r in con.execute("""
+    rows = [dict(r) for r in con.execute(f"""
         SELECT i.*, e.titulo_pt, e.resumo, e.importancia FROM items i LEFT JOIN enrich e ON e.id = i.id
-        WHERE i.seen_at > ? ORDER BY COALESCE(e.importancia, 0) DESC, i.seen_at DESC""", (mark,))]
+        WHERE i.seen_at > ? AND i.source NOT LIKE '{watch.STUDY_PREFIX}%'
+        ORDER BY COALESCE(e.importancia, 0) DESC, i.seen_at DESC""", (mark,))]
     # espera o resumo dos artigos novos (até 10 min) para a notificação já sair em PT-BR
     waiting = [r for r in rows if not r["source"].startswith("gh:") and not r["titulo_pt"]]
     if waiting and STATUS.get("gpu_ok") is not False:
@@ -391,6 +392,13 @@ def local_day(iso: str) -> str:
     return datetime.fromisoformat(iso).astimezone(LOCAL_TZ).date().isoformat()
 
 
+def item_kind(source: str) -> str:
+    """"release", "study" (its own view, kept out of every news feature) or "article"."""
+    if source.startswith("gh:"):
+        return "release"
+    return "study" if source.startswith(watch.STUDY_PREFIX) else "article"
+
+
 def load_rows(con, where: str = "", params: tuple | list = ()) -> list[dict]:
     rows = [dict(r) for r in con.execute(f"""
         SELECT i.*, e.titulo_pt, e.resumo, e.categoria, e.importancia, e.descricao, s.data AS ai_json,
@@ -399,7 +407,7 @@ def load_rows(con, where: str = "", params: tuple | list = ()) -> list[dict]:
         {relevance.JOIN_SQL}
         {where} ORDER BY i.seen_at DESC""", params)]
     for r in rows:
-        r["kind"] = "release" if r["source"].startswith("gh:") else "article"
+        r["kind"] = item_kind(r["source"])
         if r["kind"] == "release":
             repo = r["source"][3:]
             r["repo"] = repo
@@ -412,7 +420,8 @@ def load_rows(con, where: str = "", params: tuple | list = ()) -> list[dict]:
         r["also"] = []
         r["ai"] = json.loads(r.pop("ai_json")) if r.get("ai_json") else None
         r["rel"] = relevance.pop_rating(r)
-        r["day"] = local_day(r["seen_at"])
+        # Study material is filed by publication date: the first fetch brings months of it at once.
+        r["day"] = local_day((r["published"] if r["kind"] == "study" else None) or r["seen_at"])
     group_duplicates(con, [r for r in rows if r["kind"] == "article"])
     return [r for r in rows if not r.get("dup_of")]
 
@@ -427,11 +436,11 @@ def parse_days(value: object) -> int | None:
 
 
 def window_rows(con, days: int | None) -> list[dict]:
-    """What the reader lists for a period: items seen in it, plus starred ones of any age."""
+    """What the reader lists for a period: items seen in it, plus starred ones and study material of any age."""
     if not days:
         return load_rows(con)
     since = (utcnow() - timedelta(days=days)).isoformat(timespec="seconds")
-    return load_rows(con, "WHERE i.seen_at >= ? OR i.starred = 1", (since,))
+    return load_rows(con, f"WHERE i.seen_at >= ? OR i.starred = 1 OR i.source LIKE '{watch.STUDY_PREFIX}%'", (since,))
 
 
 def list_items(days: int | None) -> dict:
@@ -447,6 +456,8 @@ def list_items(days: int | None) -> dict:
 
     by_day: dict[str, list[dict]] = {}
     for r in rows:
+        if r["kind"] == "study":
+            continue
         by_day.setdefault(r["day"], []).append(r)
     days_ai = {}
     for row in day_rows:
@@ -517,7 +528,8 @@ def ai_day(day: str, force: bool) -> dict:
             start = datetime.fromisoformat(day).replace(tzinfo=LOCAL_TZ)
             bounds = (start.astimezone(timezone.utc).isoformat(timespec="seconds"),
                       (start + timedelta(days=1)).astimezone(timezone.utc).isoformat(timespec="seconds"))
-            rows = load_rows(con, "WHERE i.seen_at >= ? AND i.seen_at < ?", bounds)
+            rows = [r for r in load_rows(con, "WHERE i.seen_at >= ? AND i.seen_at < ?", bounds)
+                    if r["kind"] != "study"]
             if not rows:
                 raise radar_ai.SummaryError("não há notícias nesse dia")
             h = day_hash(rows)

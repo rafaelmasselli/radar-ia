@@ -295,6 +295,7 @@ const VIEWS = [
   { id: "releases",  label: "Releases" },
   { id: "modelos",   label: "Modelos novos" },
   { sep: true },
+  { id: "estudo",    label: "Estudo", title: "Estudo: arquitetura e boas práticas" },
   { id: "favoritos", label: "Favoritos" },
 ];
 // Static stroke icons (trusted markup, never built from data).
@@ -436,7 +437,8 @@ async function load(opts = {}) {
 
 function matchesView(it, view) {
   switch (view) {
-    case "tudo": return true;
+    case "tudo": return it.kind !== "study";
+    case "estudo": return it.kind === "study";
     case "paramim": return it.kind === "article" && personalScore(it) >= PERSONAL_MIN;
     case "destaques": return it.kind === "article" && (it.importancia || 0) >= 4;
     case "releases": return it.kind === "release";
@@ -497,7 +499,7 @@ function renderNav() {
       onclick: () => { S.view = v.id; localStorage.setItem("view", v.id); S.sel = null; render(); window.scrollTo(0, 0); },
     }, v.label, el("span", { class: "count", text: unread || "" }));
   }));
-  const total = S.items.filter((it) => !it.read).length;
+  const total = S.items.filter((it) => it.kind !== "study" && !it.read).length;
   document.title = total ? `(${total}) Radar IA` : "Radar IA";
 }
 
@@ -567,7 +569,7 @@ function dayHeader(day) {
   return el("header", { class: "day" },
     el("h2", { text: relative ? label : capitalize(longDate(day)) }),
     relative ? el("span", { class: "date", text: longDate(day) }) : null,
-    el("button", { class: "textbtn", title: "Panorama do dia escrito pelo modelo local", onclick: () => toggleDay(day) },
+    S.view === "estudo" ? null : el("button", { class: "textbtn", title: "Panorama do dia escrito pelo modelo local", onclick: () => toggleDay(day) },
       st.loading ? "Resumindo o dia…" : has ? (open ? "Ocultar resumo do dia" : "Ver resumo do dia") : "Resumo do dia"));
 }
 function dayPanel(day) {
@@ -616,7 +618,7 @@ function rowClass(it, ...extra) {
 function selectRow(it) { S.sel = it.id; markSel(); }
 
 function articleRow(it, day) {
-  const imp = it.importancia || 0, score = personalScore(it), personal = S.view === "paramim";
+  const imp = it.kind === "study" ? 0 : it.importancia || 0, score = personalScore(it), personal = S.view === "paramim";
   const title = el("a", {
     class: "title", href: safeUrl(it.url), target: "_blank", rel: "noopener",
     title: it.titulo_pt && it.titulo_pt !== it.title ? `Original: ${it.title}` : null,
@@ -697,7 +699,7 @@ function renderList() {
     out.push(dayHeader(k));
     const panel = dayPanel(k);
     if (panel) out.push(panel);
-    const arts = l.filter((it) => it.kind === "article").sort(articleSort());
+    const arts = l.filter((it) => it.kind !== "release").sort(articleSort());
     const rels = l.filter((it) => it.kind === "release").sort(SORTS.recent);  // releases carry no importance score
     S.order.push(...arts.map((it) => it.id), ...rels.map((it) => it.id));
     out.push(...arts.map((it) => articleRow(it, k)));

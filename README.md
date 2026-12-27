@@ -8,8 +8,10 @@ notifications, and a local reader app with on-demand summaries from a local LLM.
   <img alt="Radar IA reader: news grouped by day, each with a PT-BR summary, source and category" src="docs/reader-dark.png">
 </picture>
 
-- **~60 sources** polled every 15 minutes: lab blogs, GitHub releases, Hacker News, Hugging Face,
+- **~70 sources** polled every 15 minutes: lab blogs, GitHub releases, Hacker News, Hugging Face,
   OpenRouter and tech news sites.
+- **Study view** ("Estudo"): architecture, best practices and engineering case studies from ~40 blogs,
+  kept apart from the news (no alerts, digest or unread badge).
 - **Local LLM** (Ollama + Gemma on the GPU) for PT-BR titles, summaries and the daily digest.
 - **Personal radar**: rates every article 1–5 against a focus you write in plain text.
 - **Reader app** with keyboard shortcuts, favorites, unread tracking, and a desktop shell with
@@ -34,7 +36,7 @@ notifications, and a local reader app with on-demand summaries from a local LLM.
 
 | Path                    | What it is                                                                 |
 | ----------------------- | -------------------------------------------------------------------------- |
-| `ai_news_watch.py`      | Polls ~60 sources (lab blogs, GitHub releases, HN, Hugging Face, OpenRouter, news sites) and prints WhatsApp alerts. |
+| `ai_news_watch.py`      | Polls ~70 sources (lab blogs, GitHub releases, HN, Hugging Face, OpenRouter, news sites) and prints WhatsApp alerts. |
 | `ai_news_digest.py`     | Daily digest; owns the shared LLM enrichment cache.                        |
 | `radar_app.py`          | Local server: archive, enrichment loop, desktop notifications, JSON API.   |
 | `radar_ai.py`           | On-demand article, release and daily summaries.                            |
