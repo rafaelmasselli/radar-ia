@@ -402,7 +402,10 @@ def load_rows(con, where: str = "", params: tuple | list = ()) -> list[dict]:
         elif r["categoria"] not in digest.CATEGORIES:
             r["categoria"] = digest.fallback_category(r)
         if r["kind"] == "study":
-            r["topics"] = topics.classify(r["title"] or "", r["summary"] or "", sources.STUDY_TOPICS.get(r["source"]))
+            video, default = sources.is_video(r["source"]), sources.STUDY_TOPICS.get(r["source"])
+            # Video descriptions mix ads and speaker bios: the channel's topic is a better guess.
+            summary = "" if video and default else r["summary"] or ""
+            r["topics"] = [topics.VIDEO] * video + topics.classify(r["title"] or "", summary, default)
         r["pts"] = digest.prescore(r) if r["source"] == sources.HACKER_NEWS else None
         r["launch"] = sources.is_launch(r["source"])
         r["also"] = []
@@ -458,7 +461,7 @@ def list_items(days: int | None) -> dict:
     with status_lock:
         status = dict(STATUS)
     return {"items": rows, "status": status, "settings": settings, "days_ai": days_ai, "radar": radar,
-            "topics": topics.LABELS,
+            "topics": topics.FILTERS,
             "now": utcnow().isoformat(timespec="seconds"),
             "ui_version": int(HTML_FILE.stat().st_mtime)}
 

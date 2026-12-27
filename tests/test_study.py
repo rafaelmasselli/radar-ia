@@ -6,13 +6,14 @@ import sys
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import ai_news_watch as watch
 import sources
 
-FEEDS = list(sources.CATALOG.study)
+FEEDS = list(sources.CATALOG.study_feeds)
 SOURCE = sources.STUDY + FEEDS[0].url
 
 
@@ -43,6 +44,27 @@ class DueStudyFeedsTest(unittest.TestCase):
         self.assertEqual(watch.due_study_feeds({"study_checked": fresh}), [])
         stale = {**fresh, SOURCE: ago(hours=7)}
         self.assertEqual(watch.due_study_feeds({"study_checked": stale}), [FEEDS[0]])
+
+
+class VideoTest(unittest.TestCase):
+    CHANNEL = sources.Channel("GOTO", "UCs_tLP3AiwYKwdUHpltJPuA")
+    FEED = b"""<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+        <entry><id>yt:video:a</id><title>Talk</title><published>2026-12-20T10:00:00+00:00</published>
+          <link rel="alternate" href="https://www.youtube.com/watch?v=a"/>
+          <media:group><media:description>Get our book: https://example.com/book
+How to keep a modular monolith healthy
+0:00 Intro
+12:30 Modules</media:description></media:group></entry>
+        <entry><id>yt:video:b</id><title>Teaser</title>
+          <link rel="alternate" href="https://www.youtube.com/shorts/b"/></entry></feed>"""
+
+    def test_keeps_videos_with_their_description_and_drops_shorts(self) -> None:
+        with mock.patch.object(watch, "http_get", return_value=self.FEED) as http_get:
+            [video] = watch.fetch_study(self.CHANNEL)
+        http_get.assert_called_once_with(self.CHANNEL.url)
+        self.assertEqual((video.title, video.url, video.summary),
+                         ("Talk", "https://www.youtube.com/watch?v=a", "How to keep a modular monolith healthy"))
+        self.assertTrue(sources.is_study(video.source) and sources.is_video(video.source))
 
 
 class IsolationTest(unittest.TestCase):
