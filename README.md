@@ -36,6 +36,8 @@ notifications, and a local reader app with on-demand summaries from a local LLM.
 
 | Path                    | What it is                                                                 |
 | ----------------------- | -------------------------------------------------------------------------- |
+| `sources.toml`          | Every source polled: edit this file to add or remove one.                   |
+| `sources.py`            | Loads and validates `sources.toml`; decides how each kind of source is treated. |
 | `ai_news_watch.py`      | Polls ~70 sources (lab blogs, GitHub releases, HN, Hugging Face, OpenRouter, news sites) and prints WhatsApp alerts. |
 | `ai_news_digest.py`     | Daily digest; owns the shared LLM enrichment cache.                        |
 | `radar_app.py`          | Local server: archive, enrichment loop, desktop notifications, JSON API.   |
@@ -43,6 +45,7 @@ notifications, and a local reader app with on-demand summaries from a local LLM.
 | `relevance.py`          | Personal radar: rates each article 1–5 against the reader's focus ("Para mim"). |
 | `stories.py`            | Same-story grouping: folds one event covered by several outlets into one card. |
 | `radar.html`            | Reader UI (vanilla JS), served by `radar_app.py`.                          |
+| `openclaw_cli.py`       | Finds the OpenClaw CLI and its job ids (override with `OPENCLAW_NODE_DIR`, `OPENCLAW_ALERT_JOB_ID`, `OPENCLAW_DIGEST_JOB_ID`). |
 | `whatsapp_watchdog.py`  | Restarts the gateway when WhatsApp gets stuck, and re-runs a daily digest whose delivery was lost. |
 | `reddit-setup.sh`       | Wizard for Reddit API credentials (optional; Reddit is skipped without them). |
 | `electron/`             | Desktop shell in TypeScript (see below).                                   |
@@ -60,8 +63,21 @@ It installs the systemd user units, builds the desktop app into `~/.local/opt/ra
 and adds the menu entry. On Ubuntu 24.04+ it also prints a one-time `sudo` command that
 installs an AppArmor profile, so Electron can keep Chromium's sandbox enabled.
 
-Requirements: Python 3 (tested on 3.14), Node.js 24, KDE Plasma (other desktops work without the
+Requirements: Python 3.12+ (3.14 for feeds compressed with zstd), Node.js 24, KDE Plasma (other desktops work without the
 notification extras), Ollama with `gemma4:e4b` on an NVIDIA GPU, and the OpenClaw gateway.
+
+## Adding a source
+
+Add a line to the right section of `sources.toml`:
+
+```toml
+study = [
+  { name = "Martin Fowler", url = "https://martinfowler.com/feed.atom" },
+]
+```
+
+The section decides the treatment: `labs` always alert, `news` and `reddit` alert only when very
+important, `study` goes to the "Estudo" view. A misspelled field fails the tests instead of being ignored.
 
 ## Personal radar ("Para mim")
 
@@ -76,10 +92,6 @@ tools, practical LLM techniques, models and applied ML research.
 - Ratings are keyed by a hash of the focus text: editing it makes them stale, and saving the
   form starts a new analysis. Releases are not rated (they have their own view).
 
-```sh
-python3 -m unittest discover -s tests   # unit tests (standard library only)
-```
-
 ## Same-story grouping
 
 One launch shows up under a dozen headlines, so the reader and the digest fold them into one
@@ -93,6 +105,15 @@ card ("também em …"), headed by the best-ranked article:
 
 Same-event pairs join transitively. Until a pair has a verdict, only near-identical articles
 (syndicated copies) are grouped.
+
+## Tests
+
+```sh
+python3 -m unittest discover -s tests   # unit tests (standard library only)
+ruff check                              # lint
+```
+
+GitHub Actions runs both on every pull request, plus `npm run check` for the desktop app.
 
 ## Desktop app (`electron/`)
 

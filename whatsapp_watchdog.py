@@ -22,13 +22,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-NODE_DIR = Path.home() / ".nvm/versions/node/v24.24.0"
-OPENCLAW = [str(NODE_DIR / "bin/node"), str(NODE_DIR / "lib/node_modules/openclaw/openclaw.mjs")]
+sys.path.append(str(Path(__file__).resolve().parent))   # the service runs `python3 -I`, which leaves it out
+
+import openclaw_cli
+
 STATE_DIR = Path.home() / ".openclaw/news-watch"
 LOG = STATE_DIR / "watchdog.log"
 RESTART_STAMP = STATE_DIR / ".watchdog-last-restart"
 RESEND_STAMP = STATE_DIR / ".watchdog-digest-resend.json"
-DIGEST_JOB_ID = "16d9e022-7ddb-45a2-9664-901e17a999f3"   # OpenClaw job "ai-news-digest"
 
 MIN_RESTART_INTERVAL = 20 * 60   # s between forced gateway restarts
 STARTUP_GRACE = 5 * 60           # s after the channel starts, let OpenClaw retry on its own
@@ -45,7 +46,7 @@ def log(message: str) -> None:
 
 def openclaw_json(*args: str) -> dict:
     """Run an OpenClaw CLI command and parse its JSON output (it may print a banner first)."""
-    out = subprocess.run(OPENCLAW + list(args), capture_output=True, text=True, timeout=60).stdout
+    out = subprocess.run(openclaw_cli.command(*args), capture_output=True, text=True, timeout=60).stdout
     return json.loads(out[out.index("{"):])
 
 
@@ -137,7 +138,7 @@ def next_stamp(stamp: dict, slot: datetime, now: datetime) -> dict:
 
 def resend_lost_digest(whatsapp: dict, now: datetime) -> None:
     try:
-        answer = openclaw_json("cron", "get", DIGEST_JOB_ID)
+        answer = openclaw_json("cron", "get", openclaw_cli.DIGEST_JOB_ID)
     except Exception as exc:  # noqa: BLE001 — gateway still starting, unexpected output
         log(f"WARN digest job unreadable: {type(exc).__name__}: {exc}")
         return
@@ -151,7 +152,8 @@ def resend_lost_digest(whatsapp: dict, now: datetime) -> None:
         return
     RESEND_STAMP.write_text(json.dumps(next_stamp(stamp, digest_slot(job, now), now)))
     log(reason)
-    subprocess.run(OPENCLAW + ["cron", "run", DIGEST_JOB_ID], capture_output=True, timeout=60, check=False)
+    subprocess.run(openclaw_cli.command("cron", "run", openclaw_cli.DIGEST_JOB_ID),
+                   capture_output=True, timeout=60, check=False)
 
 
 # ---------------------------------------------------------------------------

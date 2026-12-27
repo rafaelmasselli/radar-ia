@@ -28,7 +28,6 @@ from __future__ import annotations
 import argparse
 import concurrent.futures as cf
 import html
-import importlib.util
 import json
 import os
 import re
@@ -44,17 +43,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
-# Reaproveita caminhos e helpers do watcher (import explícito: roda com -I).
-_spec = importlib.util.spec_from_file_location("ai_news_watch", HERE / "ai_news_watch.py")
-watch = importlib.util.module_from_spec(_spec)
-sys.modules["ai_news_watch"] = watch      # dataclasses exige o módulo registrado
-_spec.loader.exec_module(watch)
+sys.path.append(str(HERE))   # com `python3 -I` a pasta do script não entra no sys.path
 
-# Same-story grouping shared with the reader (verdicts cached in radar.db).
-_stories_spec = importlib.util.spec_from_file_location("stories", HERE / "stories.py")
-stories = importlib.util.module_from_spec(_stories_spec)
-sys.modules["stories"] = stories
-_stories_spec.loader.exec_module(stories)
+import ai_news_watch as watch
+import sources
+import stories
 
 # ---------------------------------------------------------------------------
 # Ajustes
@@ -78,23 +71,8 @@ MODEL = os.environ.get(
 )
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
 
-RELEASE_NAMES = {
-    "anthropics/claude-code": "Claude Code",
-    "openclaw/openclaw": "OpenClaw",
-    "ollama/ollama": "Ollama",
-    "vllm-project/vllm": "vLLM",
-    "dbt-labs/dbt-core": "dbt-core",
-    "anomalyco/opencode": "opencode",
-    "QwenLM/qwen-code": "Qwen Code",
-}
-
-# Peso da fonte no desempate (HN usa os pontos).
-SOURCE_WEIGHT = {
-    "Anthropic": 400, "OpenAI": 300, "Google DeepMind": 300, "Meta AI": 300,
-    "Mistral": 300, "Google AI": 200, "Hugging Face": 80,
-}
-
 SECTIONS = [("ia", "🤖", "IA"), ("seguranca", "🔒", "Segurança"), ("software", "💻", "Software")]
+CATEGORIES = tuple(key for key, _, _ in SECTIONS)
 SECURITY_RE = re.compile(
     r"\b(security|vulnerab\w*|CVE|exploit|breach|unauthori[sz]ed|attack\w*|malware|"
     r"RCE|flaw|leak\w*|NSA|encryption|cryptograph\w*)\b", re.IGNORECASE)
@@ -128,7 +106,7 @@ RESPONSE_SCHEMA = {
                     "id": {"type": "integer"},
                     "titulo": {"type": "string"},
                     "resumo": {"type": "string"},
-                    "categoria": {"type": "string", "enum": ["ia", "seguranca", "software"]},
+                    "categoria": {"type": "string", "enum": list(CATEGORIES)},
                     "importancia": {"type": "integer", "minimum": 1, "maximum": 5},
                 },
                 "required": ["id", "titulo", "resumo", "categoria", "importancia"],
@@ -152,29 +130,30 @@ def log(msg: str) -> None:
 def load_recent() -> tuple[list[dict], list[dict]]:
     """Retorna (artigos, releases) das últimas 24h, sem duplicatas."""
     rows = watch.recent_for_digest(watch.load_history())
-    articles = [r for r in rows if not r["source"].startswith("gh:")]
-    releases = [r for r in rows if r["source"].startswith("gh:")]
+    articles = [r for r in rows if not sources.is_release(r["source"])]
+    releases = [r for r in rows if sources.is_release(r["source"])]
     return articles, releases
 
 
 def prescore(r: dict) -> int:
-    if r["source"] == "hn":
+    """Desempate: pontos no HN ou o peso da fonte."""
+    if r["source"] == sources.HACKER_NEWS:
         m = re.match(r"(\d+)", r.get("extra") or "")
         return int(m.group(1)) if m else 0
-    return SOURCE_WEIGHT.get(r["label"], 100)
+    return sources.LAB_WEIGHTS.get(r["label"], sources.DEFAULT_WEIGHT)
 
 
 def release_line(releases: list[dict]) -> str:
     latest: dict[str, dict] = {}
     for r in releases:
-        repo = r["source"][3:]
+        repo = r["source"].removeprefix(sources.GITHUB)
         cur = latest.get(repo)
         if cur is None or (r.get("published") or "") > (cur.get("published") or ""):
             latest[repo] = r
     parts = []
-    for repo, r in sorted(latest.items(), key=lambda kv: RELEASE_NAMES.get(kv[0], kv[0]).lower()):
+    for repo, r in sorted(latest.items(), key=lambda kv: sources.repo_name(kv[0]).lower()):
         tag = urllib.parse.unquote(r["url"].rsplit("/", 1)[-1])
-        parts.append(f"{RELEASE_NAMES.get(repo, repo)} {tag}")
+        parts.append(f"{sources.repo_name(repo)} {tag}")
     return " · ".join(parts)
 
 
@@ -277,7 +256,7 @@ def enrich_with_llm(articles: list[dict]) -> bool:
         "fonte": r["label"],
         "titulo": r["title"],
         "descricao": r.get("descricao", ""),
-        **({"pontos_hn": prescore(r)} if r["source"] == "hn" else {}),
+        **({"pontos_hn": prescore(r)} if r["source"] == sources.HACKER_NEWS else {}),
     } for i, r in enumerate(articles)]
     user_msg = "Itens:\n" + json.dumps(items, ensure_ascii=False, indent=1)
     started = time.monotonic()
@@ -375,7 +354,7 @@ def enrich_cached(articles: list[dict]) -> bool:
 def fallback_category(r: dict) -> str:
     if SECURITY_RE.search(r["title"]):
         return "seguranca"
-    if r["label"] in SOURCE_WEIGHT or watch.HN_AI_RE.search(r["title"]):
+    if r["label"] in sources.LAB_WEIGHTS or watch.HN_AI_RE.search(r["title"]):
         return "ia"
     return "software"
 
@@ -421,7 +400,7 @@ def build_message(articles: list[dict], releases: list[dict], llm_ok: bool) -> s
     for r in articles:
         r.setdefault("categoria", fallback_category(r))
         r.setdefault("importancia", 0)
-        if r["categoria"] not in {"ia", "seguranca", "software"}:
+        if r["categoria"] not in CATEGORIES:
             r["categoria"] = fallback_category(r)
 
     ranked = drop_duplicates(

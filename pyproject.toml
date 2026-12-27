@@ -1,0 +1,15 @@
+# Tooling only: Radar IA runs from this folder and is not an installable package.
+[tool.ruff]
+line-length = 130
+target-version = "py312"
+extend-exclude = ["electron"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = [
+  "E402",  # entry points extend sys.path before importing sibling modules
+  "E501",  # the LLM prompts are long single lines
+  "E731",
+  "B905",
+  "UP017",
+]

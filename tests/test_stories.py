@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sqlite3
 import sys
 import unittest
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location("stories", Path(__file__).resolve().parent.parent / "stories.py")
-stories = importlib.util.module_from_spec(_spec)
-sys.modules["stories"] = stories
-_spec.loader.exec_module(stories)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import stories
 
 
 def article(item_id: str, title: str, seen_at: str = "2026-12-11T20:00:00+00:00", **extra) -> dict:

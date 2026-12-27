@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sqlite3
 import sys
@@ -10,10 +9,9 @@ import threading
 import unittest
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location("relevance", Path(__file__).resolve().parent.parent / "relevance.py")
-relevance = importlib.util.module_from_spec(_spec)
-sys.modules["relevance"] = relevance
-_spec.loader.exec_module(relevance)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import relevance
 
 
 def article(n: int, **extra) -> dict:

@@ -25,7 +25,6 @@ import concurrent.futures as cf
 import email.utils
 import fcntl
 import gzip
-import importlib.util
 import json
 import os
 import re
@@ -38,167 +37,36 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE))   # com `python3 -I` a pasta do script não entra no sys.path
+
+import sources
+
 # ---------------------------------------------------------------------------
-# Fontes — edite à vontade. Fonte nova é semeada em silêncio na 1ª execução.
+# Regras das fontes (a lista de fontes fica em sources.toml)
 # ---------------------------------------------------------------------------
 
-OLSHANSK = "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds"
-
-# Blogs dos labs. Anthropic, Meta e Mistral não publicam RSS oficial: usamos
-# os feeds gerados pelo projeto comunitário github.com/Olshansk/rss-feeds.
-FEEDS: list[tuple[str, str]] = [
-    ("Anthropic", f"{OLSHANSK}/feed_anthropic_news.xml"),
-    ("OpenAI", "https://openai.com/news/rss.xml"),
-    ("Google DeepMind", "https://deepmind.google/blog/rss.xml"),
-    ("Google AI", "https://blog.google/technology/ai/rss/"),
-    ("Meta AI", f"{OLSHANSK}/feed_meta_ai.xml"),
-    ("Mistral", f"{OLSHANSK}/feed_mistral.xml"),
-    ("Hugging Face", "https://huggingface.co/blog/feed.xml"),
-    ("Anthropic Research", f"{OLSHANSK}/feed_anthropic_research.xml"),
-    ("OpenAI Research", f"{OLSHANSK}/feed_openai_research.xml"),
-    ("xAI", f"{OLSHANSK}/feed_xainews.xml"),
-    ("Ollama", f"{OLSHANSK}/feed_ollama.xml"),
-]
-
-# Sites de notícia geral de IA/tecnologia. Tudo vai para o Radar IA; para o
-# WhatsApp só o que o LLM marcar com importância >= NEWS_ALERT_MIN_IMPORTANCE
-# (5 = lançamento grande, incidente grave, regulação) e que ainda não foi avisado.
-NEWS_FEEDS: list[tuple[str, str]] = [
-    ("The Decoder", "https://the-decoder.com/feed/"),
-    ("The Verge", "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml"),
-    ("TechCrunch", "https://techcrunch.com/category/artificial-intelligence/feed/"),
-    ("Ars Technica", "https://feeds.arstechnica.com/arstechnica/technology-lab"),
-    ("Simon Willison", "https://simonwillison.net/atom/everything/"),
-    ("MIT Tech Review", "https://www.technologyreview.com/topic/artificial-intelligence/feed"),
-    ("Tecnoblog", "https://tecnoblog.net/feed/"),
-    ("Techmeme", "https://www.techmeme.com/feed.xml"),             # filtrado: só IA/software
-    ("Latent Space", "https://www.latent.space/feed"),             # inclui o [AINews] diário (Reddit/X/Discord)
-    ("Claude", f"{OLSHANSK}/feed_claude.xml"),
-    ("Google Cloud AI", "https://cloudblog.withgoogle.com/products/ai-machine-learning/rss/"),
-    ("GitHub Changelog", "https://github.blog/changelog/feed/"),
-    ("NVIDIA", "https://blogs.nvidia.com/feed/"),
-    ("Interconnects", "https://www.interconnects.ai/feed"),
-    ("Import AI", "https://importai.substack.com/feed"),
-    ("Lobsters", "https://lobste.rs/t/ai.rss"),
-    ("BigQuery", "https://cloud.google.com/feeds/bigquery-release-notes.xml"),
-    ("dbt", "https://docs.getdbt.com/blog/rss.xml"),
-    ("The New Stack", "https://thenewstack.io/feed/"),
-    ("Wired", "https://www.wired.com/feed/tag/ai/latest/rss"),
-    ("The Register", "https://www.theregister.com/software/ai_ml/headlines.atom"),
-    ("The Guardian", "https://www.theguardian.com/technology/artificialintelligenceai/rss"),
-    ("IEEE Spectrum", "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss"),
-    ("MarkTechPost", "https://www.marktechpost.com/feed/"),
-    ("TLDR AI", "https://tldr.tech/api/rss/ai"),
-    ("Microsoft Research", "https://www.microsoft.com/en-us/research/feed/"),
-    ("AWS News", "https://aws.amazon.com/blogs/aws/feed/"),
-    ("Núcleo", "https://nucleo.jor.br/rss/"),
-    ("BleepingComputer", "https://www.bleepingcomputer.com/feed/"),
-    ("The Hacker News", "https://feeds.feedburner.com/TheHackersNews"),
-    ("Krebs on Security", "https://krebsonsecurity.com/feed/"),
-]
-
-# Material de estudo: arquitetura, boas práticas e casos reais de engenharia.
-# Aparece só na aba "Estudo" do Radar: não vai para WhatsApp, digest nem notificações.
-STUDY_PREFIX = "study:"
-STUDY_FEEDS: list[tuple[str, str]] = [
-    # arquitetura, system design e boas práticas
-    ("Martin Fowler", "https://martinfowler.com/feed.atom"),
-    ("Microservices.io", "https://microservices.io/feed.xml"),
-    ("InfoQ Arquitetura", "https://feed.infoq.com/architecture-design/"),
-    ("AWS Architecture", "https://aws.amazon.com/blogs/architecture/feed/"),
-    ("Azure Architecture", "https://techcommunity.microsoft.com/t5/s/gxcuf89792/rss/board?board.id=AzureArchitectureBlog"),
-    ("ByteByteGo", "https://blog.bytebytego.com/feed"),
-    ("System Design Newsletter", "https://newsletter.systemdesign.one/feed"),
-    ("Architecture Weekly", "https://www.architecture-weekly.com/feed"),
-    ("Milan Jovanović", "https://www.milanjovanovic.tech/rss.xml"),
-    ("Pragmatic Engineer", "https://newsletter.pragmaticengineer.com/feed"),
-    ("Refactoring", "https://refactoring.fm/feed"),
-    ("All Things Distributed", "https://www.allthingsdistributed.com/atom.xml"),
-    ("Marc Brooker", "https://brooker.co.za/blog/rss.xml"),
-    ("Murat Demirbas", "https://muratbuffalo.blogspot.com/feeds/posts/default"),
-    ("CNCF", "https://www.cncf.io/feed/"),
-    ("Stack Overflow", "https://stackoverflow.blog/feed/"),
-    # casos reais de engenharia
-    ("Netflix Tech", "https://netflixtechblog.com/feed"),
-    ("Cloudflare", "https://blog.cloudflare.com/rss/"),
-    ("Meta Engineering", "https://engineering.fb.com/feed/"),
-    ("Dropbox Tech", "https://dropbox.tech/feed"),
-    ("Spotify Engineering", "https://engineering.atspotify.com/feed/"),
-    ("Airbnb Tech", "https://airbnb.tech/feed/"),
-    ("Pinterest Engineering", "https://medium.com/feed/pinterest-engineering"),
-    ("Shopify Engineering", "https://shopify.engineering/blog.atom"),
-    ("Slack Engineering", "https://slack.engineering/feed/"),
-    ("Grab Tech", "https://engineering.grab.com/feed.xml"),
-    ("Datadog Engineering", "https://www.datadoghq.com/blog/engineering/index.xml"),
-    ("PlanetScale", "https://planetscale.com/blog/feed.atom"),
-    # IA e dados na prática
-    ("NVIDIA Developer", "https://developer.nvidia.com/blog/feed/"),
-    ("Eugene Yan", "https://eugeneyan.com/rss/"),
-    ("Sebastian Raschka", "https://magazine.sebastianraschka.com/feed"),
-    ("Hamel Husain", "https://hamel.dev/index.xml"),
-    ("Towards Data Science", "https://towardsdatascience.com/feed"),
-    ("AWS Big Data", "https://aws.amazon.com/blogs/big-data/feed/"),
-    # Brasil
-    ("Nubank", "https://building.nubank.com/feed/"),
-    ("Alura", "https://www.alura.com.br/artigos/rss"),
-    ("Akita on Rails", "https://akitaonrails.com/index.xml"),
-]
 STUDY_INTERVAL = timedelta(hours=6)     # feeds grandes e de baixa frequência: não a cada 15 min
 STUDY_MAX_AGE = timedelta(days=180)     # estudo não envelhece como notícia
 STUDY_MAX_PER_FEED = 10                 # por coleta; na 1ª, traz os mais recentes de cada fonte
 
-# feeds de assunto amplo: só entram títulos de IA/software (mesmos filtros do HN)
-NEWS_TOPIC_FILTER = {"Techmeme"}
+# Fontes de volume (notícias e Reddit): tudo vai para o Radar IA; para o WhatsApp
+# só o que o LLM marcar com importância >= NEWS_ALERT_MIN_IMPORTANCE (5 = lançamento
+# grande, incidente grave, regulação) e que ainda não foi avisado.
 MAX_GATED_PER_DAY = 8   # teto diário de alertas no WhatsApp vindos de fontes de volume
 NEWS_ALERT_MIN_IMPORTANCE = 5
-GATED_PREFIXES = ("news:", "reddit:")   # fontes de volume: WhatsApp só com importância alta
 # promoções/achados de preço (comuns no Tecnoblog) não são notícia
 NEWS_SKIP_RE = re.compile(r"\d+\s*% ?OFF|\bOFF\b|descontos?\b|ofertas?\b|cupom|promoção|promoções|"
                           r"Black Friday|menor preço|imperdível|achadinhos?|\bdeal(s)?\b|\b(cai|baixa)\s+\d+\s*%|"
                           r"para comprar|R\$\s?\d", re.IGNORECASE)
 ALERT_MEMORY = timedelta(hours=48)    # não repete no WhatsApp a mesma história
 
-# Reddit (API oficial, só leitura). Credenciais em reddit.env, criadas pelo
-# reddit-setup.sh; sem o arquivo, o Reddit é ignorado. subreddit -> pontos
-# mínimos. Entra no mesmo esquema dos sites de notícia: tudo no Radar, e no
-# WhatsApp só importância alta.
-REDDIT_SUBS: dict[str, int] = {
-    "LocalLLaMA": 250, "singularity": 700, "OpenAI": 500, "ClaudeAI": 300, "MachineLearning": 200,
-}
-
 # Lançamento de modelos: OpenRouter recebe os modelos fechados (GPT, Claude,
 # Gemini…) logo após o anúncio; o Hugging Face, os abertos.
 OPENROUTER_URL = "https://openrouter.ai/api/v1/models"
-# org -> mínimo de likes para avisar (0 = avisa na hora; orgs que publicam
-# muita coisa de pesquisa só entram quando o modelo ganha tração).
-HF_ORGS: dict[str, int] = {
-    "Qwen": 0, "deepseek-ai": 0, "meta-llama": 0, "mistralai": 0, "openai": 0,
-    "moonshotai": 0, "zai-org": 0, "MiniMaxAI": 0, "xai-org": 0, "black-forest-labs": 0,
-    "google": 25, "microsoft": 25, "nvidia": 25, "tencent": 25, "ibm-granite": 15,
-    "allenai": 15, "HuggingFaceTB": 15, "CohereLabs": 15, "LiquidAI": 15, "baidu": 15,
-    "ByteDance-Seed": 15, "stepfun-ai": 15,
-}
 # variantes quantizadas/derivadas não interessam
 HF_SKIP_RE = re.compile(r"gguf|awq|gptq|fp8|fp4|nvfp4|mxfp4|int4|int8|w4a16|w8a8|mlx|bnb|"
                         r"4bit|8bit|exl2|onnx|quantized|eagle|draft", re.IGNORECASE)
-
-# Releases estáveis (pre-releases são ignoradas, ver PRERELEASE_RE).
-GITHUB_REPOS: list[str] = [
-    "anthropics/claude-code",
-    "openclaw/openclaw",
-    "ollama/ollama",
-    "vllm-project/vllm",
-    "dbt-labs/dbt-core",
-    "anomalyco/opencode",
-    "QwenLM/qwen-code",
-]
-
-# Opcional: só alerta tags (último trecho da URL da release) que casem com o
-# regex. Corta tags internas de publicação e releases de SDKs auxiliares.
-GITHUB_TAG_FILTERS: dict[str, str] = {
-    "openclaw/openclaw": r"^v\d{4}\.\d+\.\d+$",
-    "QwenLM/qwen-code": r"^v\d+\.\d+\.\d+$",
-}
 
 # Hacker News (front page), três faixas:
 #   IA            >= HN_AI_MIN_POINTS
@@ -348,14 +216,14 @@ def parse_feed(source: str, label: str, raw: bytes) -> list[Item]:
     return items
 
 
-def fetch_feed(label: str, url: str) -> list[Item]:
-    return parse_feed(f"feed:{url}", label, http_get(url))
+def fetch_lab(feed: sources.Feed) -> list[Item]:
+    return parse_feed(f"{sources.LAB}{feed.url}", feed.name, http_get(feed.url))
 
 
-def fetch_github(repo: str) -> list[Item]:
-    url = f"https://github.com/{repo}/releases.atom"
-    items = parse_feed(f"gh:{repo}", f"GitHub · {repo}", http_get(url))
-    tag_re = re.compile(GITHUB_TAG_FILTERS[repo]) if repo in GITHUB_TAG_FILTERS else None
+def fetch_github(repo: sources.Repo) -> list[Item]:
+    url = f"https://github.com/{repo.repo}/releases.atom"
+    items = parse_feed(f"{sources.GITHUB}{repo.repo}", f"GitHub · {repo.repo}", http_get(url))
+    tag_re = re.compile(repo.tags) if repo.tags else None
     kept = []
     for i in items:
         tag = urllib.parse.unquote(i.url.rsplit("/", 1)[-1])
@@ -367,23 +235,24 @@ def fetch_github(repo: str) -> list[Item]:
     return kept
 
 
-def fetch_news(label: str, url: str) -> list[Item]:
-    items = [i for i in parse_feed(f"news:{url}", label, http_get(url)) if not NEWS_SKIP_RE.search(i.title)]
-    if label in NEWS_TOPIC_FILTER:
+def fetch_news(feed: sources.Feed) -> list[Item]:
+    items = [i for i in parse_feed(f"{sources.NEWS}{feed.url}", feed.name, http_get(feed.url))
+             if not NEWS_SKIP_RE.search(i.title)]
+    if feed.topic_filter:   # feeds de assunto amplo: só títulos de IA/software (mesmos filtros do HN)
         items = [i for i in items if HN_AI_RE.search(i.title) or HN_SOFTWARE_RE.search(i.title)]
     return items
 
 
-def fetch_study(label: str, url: str) -> list[Item]:
-    return parse_feed(f"{STUDY_PREFIX}{url}", label, http_get(url))
+def fetch_study(feed: sources.Feed) -> list[Item]:
+    return parse_feed(f"{sources.STUDY}{feed.url}", feed.name, http_get(feed.url))
 
 
-def due_study_feeds(state: dict) -> list[tuple[str, str]]:
+def due_study_feeds(state: dict) -> list[sources.Feed]:
     """Fontes de estudo nunca coletadas ou coletadas há mais de STUDY_INTERVAL."""
     checked = state.get("study_checked", {})
     cutoff = now_utc() - STUDY_INTERVAL
-    return [(label, url) for label, url in STUDY_FEEDS
-            if (ts := checked.get(f"{STUDY_PREFIX}{url}")) is None or datetime.fromisoformat(ts) <= cutoff]
+    return [feed for feed in sources.CATALOG.study
+            if (ts := checked.get(f"{sources.STUDY}{feed.url}")) is None or datetime.fromisoformat(ts) <= cutoff]
 
 
 def pick_study(items: list[Item]) -> list[Item]:
@@ -391,7 +260,7 @@ def pick_study(items: list[Item]) -> list[Item]:
     cutoff = now_utc() - STUDY_MAX_AGE
     by_source: dict[str, list[Item]] = {}
     for i in items:
-        if i.source.startswith(STUDY_PREFIX) and (i.published_dt() or now_utc()) >= cutoff:
+        if sources.is_study(i.source) and (i.published_dt() or now_utc()) >= cutoff:
             by_source.setdefault(i.source, []).append(i)
     return [i for group in by_source.values()
             for i in sorted(group, key=lambda i: i.published or "", reverse=True)[:STUDY_MAX_PER_FEED]]
@@ -427,20 +296,21 @@ def fetch_openrouter() -> list[Item]:
         pub = datetime.fromtimestamp(created, timezone.utc).isoformat(timespec="seconds") if created else None
         extra = " · ".join(x for x in (_fmt_ctx(m.get("context_length")) and f"{_fmt_ctx(m.get('context_length'))} ctx",
                                        _fmt_price(m.get("pricing") or {})) if x)
-        items.append(Item("openrouter", "OpenRouter", mid, clean(m.get("name")) or mid,
+        items.append(Item(sources.OPENROUTER, "OpenRouter", mid, clean(m.get("name")) or mid,
                           f"https://openrouter.ai/{mid}", pub, extra))
     return items
 
 
-def fetch_hf(org: str, min_likes: int) -> list[Item]:
+def fetch_hf(entry: sources.Organization) -> list[Item]:
+    org = entry.org
     url = (f"https://huggingface.co/api/models?author={urllib.parse.quote(org)}"
            "&sort=createdAt&direction=-1&limit=30")
     items: list[Item] = []
     for m in json.loads(http_get(url)):
         mid = m.get("id") or m.get("modelId") or ""
-        if not mid or m.get("private") or HF_SKIP_RE.search(mid) or (m.get("likes") or 0) < min_likes:
+        if not mid or m.get("private") or HF_SKIP_RE.search(mid) or (m.get("likes") or 0) < entry.min_likes:
             continue
-        items.append(Item(f"hf:{org}", f"Hugging Face · {org}", mid, mid.split("/", 1)[-1],
+        items.append(Item(f"{sources.HUGGING_FACE}{org}", f"Hugging Face · {org}", mid, mid.split("/", 1)[-1],
                           f"https://huggingface.co/{mid}", parse_date(m.get("createdAt")),
                           f"{m.get('likes') or 0} likes"))
     return items
@@ -496,16 +366,17 @@ def reddit_get(path: str) -> dict:
         return json.loads(resp.read())
 
 
-def fetch_reddit(sub: str, min_score: int) -> list[Item]:
+def fetch_reddit(entry: sources.Subreddit) -> list[Item]:
+    sub = entry.sub
     data = reddit_get(f"/r/{sub}/hot?limit=50&raw_json=1")
     items: list[Item] = []
     for child in data.get("data", {}).get("children", []):
         d = child.get("data") or {}
-        if d.get("stickied") or d.get("over_18") or (d.get("score") or 0) < min_score:
+        if d.get("stickied") or d.get("over_18") or (d.get("score") or 0) < entry.min_score:
             continue
         created = d.get("created_utc")
         items.append(Item(
-            f"reddit:{sub}", f"Reddit · r/{sub}", d["id"], clean(d.get("title")),
+            f"{sources.REDDIT}{sub}", f"Reddit · r/{sub}", d["id"], clean(d.get("title")),
             f"https://www.reddit.com{d.get('permalink', '')}",
             datetime.fromtimestamp(created, timezone.utc).isoformat(timespec="seconds") if created else None,
             f"{d.get('score', 0)} pts"))
@@ -527,7 +398,7 @@ def fetch_hn() -> list[Item]:
             continue
         hn_url = f"https://news.ycombinator.com/item?id={hit['objectID']}"
         items.append(Item(
-            "hn", "Hacker News", hit["objectID"], title,
+            sources.HACKER_NEWS, "Hacker News", hit["objectID"], title,
             hit.get("url") or hn_url,
             parse_date(hit.get("created_at")),
             f"{points} pts",
@@ -535,17 +406,18 @@ def fetch_hn() -> list[Item]:
     return items
 
 
-def collect(study_feeds: list[tuple[str, str]]) -> tuple[dict[str, list[Item]], list[str]]:
+def collect(study_feeds: list[sources.Feed]) -> tuple[dict[str, list[Item]], list[str]]:
     """Retorna (itens por fonte, fontes que falharam)."""
-    jobs = {f"feed:{url}": (fetch_feed, label, url) for label, url in FEEDS}
-    jobs |= {f"gh:{repo}": (fetch_github, repo) for repo in GITHUB_REPOS}
-    jobs["hn"] = (fetch_hn,)
-    jobs |= {f"news:{url}": (fetch_news, label, url) for label, url in NEWS_FEEDS}
-    jobs |= {f"{STUDY_PREFIX}{url}": (fetch_study, label, url) for label, url in study_feeds}
-    jobs["openrouter"] = (fetch_openrouter,)
-    jobs |= {f"hf:{org}": (fetch_hf, org, likes) for org, likes in HF_ORGS.items()}
+    catalog = sources.CATALOG
+    jobs = {f"{sources.LAB}{f.url}": (fetch_lab, f) for f in catalog.labs}
+    jobs |= {f"{sources.GITHUB}{r.repo}": (fetch_github, r) for r in catalog.github}
+    jobs[sources.HACKER_NEWS] = (fetch_hn,)
+    jobs |= {f"{sources.NEWS}{f.url}": (fetch_news, f) for f in catalog.news}
+    jobs |= {f"{sources.STUDY}{f.url}": (fetch_study, f) for f in study_feeds}
+    jobs[sources.OPENROUTER] = (fetch_openrouter,)
+    jobs |= {f"{sources.HUGGING_FACE}{o.org}": (fetch_hf, o) for o in catalog.hugging_face}
     if reddit_creds():
-        jobs |= {f"reddit:{sub}": (fetch_reddit, sub, score) for sub, score in REDDIT_SUBS.items()}
+        jobs |= {f"{sources.REDDIT}{s.sub}": (fetch_reddit, s) for s in catalog.reddit}
 
     results: dict[str, list[Item]] = {}
     failed: list[str] = []
@@ -645,7 +517,7 @@ def recent_for_digest(rows: list[dict]) -> list[dict]:
     out = []
     seen: set[tuple[str, str]] = set()
     for r in rows:
-        if r["source"].startswith(STUDY_PREFIX):
+        if sources.is_study(r["source"]):
             continue
         # Item semeado entra no digest só se a própria data for das últimas 24h.
         when = r.get("published") or r["seen_at"]
@@ -683,20 +555,15 @@ def write_digest_file(rows: list[dict]) -> None:
 # ---------------------------------------------------------------------------
 
 def _digest_module():
-    """Carrega ai_news_digest.py sob demanda (LLM + cache de resumos no radar.db)."""
-    if "ai_news_digest" in sys.modules:
-        return sys.modules["ai_news_digest"]
-    spec = importlib.util.spec_from_file_location("ai_news_digest", Path(__file__).with_name("ai_news_digest.py"))
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["ai_news_digest"] = mod
-    spec.loader.exec_module(mod)
-    return mod
+    """ai_news_digest.py, importado sob demanda (LLM + cache de resumos no radar.db)."""
+    import ai_news_digest
+    return ai_news_digest
 
 
 def enrich_items(items: list[Item]) -> dict[tuple[str, str], dict]:
     """Título/resumo em PT-BR + importância via LLM (mesmo cache do Radar).
     Vazio se o LLM/GPU estiver indisponível — aí o alerta sai em inglês."""
-    rows = [asdict(i) for i in items if not i.source.startswith("gh:")]
+    rows = [asdict(i) for i in items if not sources.is_release(i.source)]
     if not rows or os.environ.get("NEWS_WATCH_NO_LLM"):
         return {}
     try:
@@ -710,8 +577,8 @@ def enrich_items(items: list[Item]) -> dict[tuple[str, str], dict]:
 def select_alerts(state: dict, alert: list[Item], enrich: dict) -> list[Item]:
     """Fontes principais sempre avisam; sites de notícia só com importância alta,
     e nunca repetindo uma história já avisada nas últimas 48h."""
-    core = [i for i in alert if not i.source.startswith(GATED_PREFIXES)]
-    news = [i for i in alert if i.source.startswith(GATED_PREFIXES)
+    core = [i for i in alert if not sources.is_high_volume(i.source)]
+    news = [i for i in alert if sources.is_high_volume(i.source)
             and ((enrich.get((i.source, i.key)) or {}).get("importancia") or 0) >= NEWS_ALERT_MIN_IMPORTANCE]
     if not news:
         remember_alerts(state, core, enrich)
@@ -746,7 +613,7 @@ def remember_alerts(state: dict, items: list[Item], enrich: dict) -> None:
             digest = _digest_module()
             ts = now_utc().isoformat(timespec="seconds")
             for i in items:
-                memory.append({"ts": ts, "gated": i.source.startswith(GATED_PREFIXES),
+                memory.append({"ts": ts, "gated": sources.is_high_volume(i.source),
                                "tokens": sorted(digest._tokens(enrich.get((i.source, i.key)) or asdict(i)))})
         except Exception as exc:  # noqa: BLE001
             log(f"WARN memória de alertas: {type(exc).__name__}: {exc}")
@@ -758,13 +625,14 @@ def format_message(items: list[Item], enrich: dict | None = None) -> str:
     hf: dict[str, list[Item]] = {}
     others: list[Item] = []
     for i in items:
-        (hf.setdefault(i.source[3:], []) if i.source.startswith("hf:") else others).append(i)
+        is_hf = i.source.startswith(sources.HUGGING_FACE)
+        (hf.setdefault(i.source.removeprefix(sources.HUGGING_FACE), []) if is_hf else others).append(i)
     others.sort(key=lambda i: i.published or "", reverse=True)
     shown, rest = others[:MAX_ITEMS_PER_MESSAGE], others[MAX_ITEMS_PER_MESSAGE:]
     lines = [f"🤖 *Novidades de IA/software* ({len(items)})", ""]
     for i in shown:
         e = enrich.get((i.source, i.key)) or {}
-        icon = "🆕 " if i.source == "openrouter" else "🔥 " if (e.get("importancia") or 0) >= 5 else ""
+        icon = "🆕 " if i.source == sources.OPENROUTER else "🔥 " if (e.get("importancia") or 0) >= 5 else ""
         extra = f" ({i.extra})" if i.extra else ""
         lines.append(f"{icon}*{i.label}*{extra} — {e.get('titulo_pt') or i.title}")
         if e.get("resumo"):
@@ -799,20 +667,18 @@ def main() -> int:
     state = load_state()
     study_feeds = due_study_feeds(state)
     results, failed = collect(study_feeds)
-    total_sources = (len(FEEDS) + len(GITHUB_REPOS) + 1 + len(NEWS_FEEDS) + 1 + len(HF_ORGS) + len(study_feeds)
-                     + (len(REDDIT_SUBS) if reddit_creds() else 0))
     if not results:
-        print(f"ai_news_watch: todas as {total_sources} fontes falharam; ver {LOG_FILE}",
+        print(f"ai_news_watch: todas as {len(failed)} fontes falharam; ver {LOG_FILE}",
               file=sys.stderr)
         return 1
 
     alert, quiet = update_state(state, results)
     study = pick_study(alert + quiet)
-    alert = [i for i in alert if not i.source.startswith(STUDY_PREFIX)]
-    quiet = [i for i in quiet if not i.source.startswith(STUDY_PREFIX)]
+    alert = [i for i in alert if not sources.is_study(i.source)]
+    quiet = [i for i in quiet if not sources.is_study(i.source)]
     checked_at = now_utc().isoformat(timespec="seconds")
     state.setdefault("study_checked", {}).update(
-        {src: checked_at for src in results if src.startswith(STUDY_PREFIX)})
+        {src: checked_at for src in results if sources.is_study(src)})
 
     if args.dry_run:
         os.environ["NEWS_WATCH_NO_LLM"] = "1"

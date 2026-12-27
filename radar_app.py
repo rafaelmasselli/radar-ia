@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import hashlib
 import html
-import importlib.util
 import json
 import os
 import re
@@ -32,22 +31,15 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE))   # the service runs `python3 -I`, which leaves this folder out of sys.path
 
-
-def _load_sibling(name: str):
-    """Import a module next to this file (the service runs `python3 -I`, so HERE is not on sys.path)."""
-    spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-digest = _load_sibling("ai_news_digest")
-watch = digest.watch
-radar_ai = _load_sibling("radar_ai")
-relevance = _load_sibling("relevance")
-stories = _load_sibling("stories")
+import ai_news_digest as digest
+import ai_news_watch as watch
+import openclaw_cli
+import radar_ai
+import relevance
+import sources
+import stories
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("RADAR_PORT", "18795"))
@@ -56,9 +48,6 @@ HTML_FILE = HERE / "radar.html"
 ICON_FILE = Path.home() / ".local/share/icons/hicolor/scalable/apps/radar-ia.svg"
 LOOP_SECONDS = 60
 ARCHIVE_DAYS = 90
-ALERT_JOB_ID = "634ca7b3-50e3-406c-823e-6b21cc12354e"   # job "ai-news-alertas" do OpenClaw
-NODE_DIR = Path.home() / ".nvm/versions/node/v24.24.0"
-OPENCLAW = [str(NODE_DIR / "bin/node"), str(NODE_DIR / "lib/node_modules/openclaw/openclaw.mjs")]
 NOTIFY_MODES = {"todas", "destaques", "desligadas"}
 PROFILE_SETTING = "radar_profile"
 TOP_UP_DAYS = 2           # the server loop rates new arrivals by itself; older ones wait for the button
@@ -128,9 +117,9 @@ def sync_history(con) -> None:
 def pending_articles(con) -> list[dict]:
     rows = con.execute(f"""
         SELECT i.* FROM items i LEFT JOIN enrich e ON e.id = i.id
-        WHERE i.source NOT LIKE 'gh:%' AND e.titulo_pt IS NULL
+        WHERE i.source NOT LIKE '{sources.GITHUB}%' AND e.titulo_pt IS NULL
           AND COALESCE(e.attempts, 0) < {digest.MAX_ATTEMPTS}
-        ORDER BY i.source LIKE '{watch.STUDY_PREFIX}%', i.seen_at DESC LIMIT 60""").fetchall()
+        ORDER BY i.source LIKE '{sources.STUDY}%', i.seen_at DESC LIMIT 60""").fetchall()
     return [dict(r) for r in rows]
 
 
@@ -226,9 +215,9 @@ def _link(url: str | None, text: str) -> str:
 
 
 def _release_name(r: dict) -> str:
-    repo = r["source"][3:]
+    repo = r["source"].removeprefix(sources.GITHUB)
     tag = unquote((r.get("url") or "").rsplit("/", 1)[-1]) or r.get("title") or ""
-    return f"{digest.RELEASE_NAMES.get(repo, repo)} {tag}"
+    return f"{sources.repo_name(repo)} {tag}"
 
 
 class Notifier:
@@ -315,7 +304,7 @@ class Notifier:
                 self.clicks.pop(next(iter(self.clicks)))
 
     def item(self, r: dict) -> None:
-        if r["source"].startswith("gh:"):
+        if sources.is_release(r["source"]):
             summary = f"📦 {_release_name(r)}"
             body = "Nova versão publicada no GitHub.\n" + _link(r.get("url"), "Ver notas da versão")
             origin = "GitHub"
@@ -331,7 +320,7 @@ class Notifier:
     def batch(self, rows: list[dict]) -> None:
         lines = []
         for r in rows[:BATCH_LINES]:
-            if r["source"].startswith("gh:"):
+            if sources.is_release(r["source"]):
                 lines.append("📦 " + _link(r.get("url"), _release_name(r)))
             else:
                 fire = "🔥 " if (r.get("importancia") or 0) >= 4 else "• "
@@ -355,10 +344,10 @@ def notify_new(con) -> None:
     mode = get_setting(con, "notify_mode", "todas")
     rows = [dict(r) for r in con.execute(f"""
         SELECT i.*, e.titulo_pt, e.resumo, e.importancia FROM items i LEFT JOIN enrich e ON e.id = i.id
-        WHERE i.seen_at > ? AND i.source NOT LIKE '{watch.STUDY_PREFIX}%'
+        WHERE i.seen_at > ? AND i.source NOT LIKE '{sources.STUDY}%'
         ORDER BY COALESCE(e.importancia, 0) DESC, i.seen_at DESC""", (mark,))]
     # espera o resumo dos artigos novos (até 10 min) para a notificação já sair em PT-BR
-    waiting = [r for r in rows if not r["source"].startswith("gh:") and not r["titulo_pt"]]
+    waiting = [r for r in rows if not sources.is_release(r["source"]) and not r["titulo_pt"]]
     if waiting and STATUS.get("gpu_ok") is not False:
         oldest = min(r["seen_at"] for r in waiting)
         if utcnow() - datetime.fromisoformat(oldest) < timedelta(minutes=10):
@@ -367,11 +356,11 @@ def notify_new(con) -> None:
     if mode == "desligadas" or NOTIFIER is None:
         return
     if mode == "destaques":
-        rows = [r for r in rows if r["source"].startswith(("gh:", "hf:", "openrouter"))
+        rows = [r for r in rows if sources.is_release(r["source"]) or sources.is_launch(r["source"])
                 or (r["importancia"] or 0) >= 4]
     # sites de notícia geral publicam muito: no desktop só o que importa
     news_min = 5
-    rows = [r for r in rows if not r["source"].startswith(("news:", "reddit:")) or (r["importancia"] or 0) >= news_min]
+    rows = [r for r in rows if not sources.is_high_volume(r["source"]) or (r["importancia"] or 0) >= news_min]
     if not rows:
         return
     if len(rows) <= PER_ITEM_MAX:
@@ -392,13 +381,6 @@ def local_day(iso: str) -> str:
     return datetime.fromisoformat(iso).astimezone(LOCAL_TZ).date().isoformat()
 
 
-def item_kind(source: str) -> str:
-    """"release", "study" (its own view, kept out of every news feature) or "article"."""
-    if source.startswith("gh:"):
-        return "release"
-    return "study" if source.startswith(watch.STUDY_PREFIX) else "article"
-
-
 def load_rows(con, where: str = "", params: tuple | list = ()) -> list[dict]:
     rows = [dict(r) for r in con.execute(f"""
         SELECT i.*, e.titulo_pt, e.resumo, e.categoria, e.importancia, e.descricao, s.data AS ai_json,
@@ -407,16 +389,16 @@ def load_rows(con, where: str = "", params: tuple | list = ()) -> list[dict]:
         {relevance.JOIN_SQL}
         {where} ORDER BY i.seen_at DESC""", params)]
     for r in rows:
-        r["kind"] = item_kind(r["source"])
+        r["kind"] = sources.kind(r["source"])
         if r["kind"] == "release":
-            repo = r["source"][3:]
+            repo = r["source"].removeprefix(sources.GITHUB)
             r["repo"] = repo
-            r["repo_name"] = digest.RELEASE_NAMES.get(repo, repo)
+            r["repo_name"] = sources.repo_name(repo)
             r["tag"] = unquote((r["url"] or "").rsplit("/", 1)[-1]) or r["title"]
-        elif r["categoria"] not in {"ia", "seguranca", "software"}:
+        elif r["categoria"] not in digest.CATEGORIES:
             r["categoria"] = digest.fallback_category(r)
-        r["pts"] = digest.prescore(r) if r["source"] == "hn" else None
-        r["launch"] = r["source"] == "openrouter" or r["source"].startswith("hf:")
+        r["pts"] = digest.prescore(r) if r["source"] == sources.HACKER_NEWS else None
+        r["launch"] = sources.is_launch(r["source"])
         r["also"] = []
         r["ai"] = json.loads(r.pop("ai_json")) if r.get("ai_json") else None
         r["rel"] = relevance.pop_rating(r)
@@ -440,7 +422,7 @@ def window_rows(con, days: int | None) -> list[dict]:
     if not days:
         return load_rows(con)
     since = (utcnow() - timedelta(days=days)).isoformat(timespec="seconds")
-    return load_rows(con, f"WHERE i.seen_at >= ? OR i.starred = 1 OR i.source LIKE '{watch.STUDY_PREFIX}%'", (since,))
+    return load_rows(con, f"WHERE i.seen_at >= ? OR i.starred = 1 OR i.source LIKE '{sources.STUDY}%'", (since,))
 
 
 def list_items(days: int | None) -> dict:
@@ -673,7 +655,7 @@ def fetch_now() -> None:
             return
         STATUS["fetching"] = True
     try:
-        subprocess.run(OPENCLAW + ["automations", "run", ALERT_JOB_ID],
+        subprocess.run(openclaw_cli.command("automations", "run", openclaw_cli.ALERT_JOB_ID),
                        capture_output=True, timeout=120)
         time.sleep(15)                    # o job leva alguns segundos para gravar o histórico
     except Exception as exc:  # noqa: BLE001
