@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { NavigationPolicy } from "./navigation.js";
+import { NavigationPolicy } from "../../src/core/navigation.js";
 
 const policy = new NavigationPolicy("http://127.0.0.1:18795");
 

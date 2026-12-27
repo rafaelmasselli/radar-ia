@@ -1,4 +1,4 @@
-"""Tests for whatsapp_watchdog.py's digest resend rules. Run from the repo root: python3 -m unittest discover -s tests"""
+"""Tests for whatsapp_watchdog.py's digest resend rules. Run from the repo root: python3 -m unittest discover -s server/tests"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import whatsapp_watchdog as watchdog
 

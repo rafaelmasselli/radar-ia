@@ -1,4 +1,4 @@
-"""Tests for ai_news_watch.py. Run from the repo root: python3 -m unittest discover -s tests"""
+"""Tests for ai_news_watch.py. Run from the repo root: python3 -m unittest discover -s server/tests"""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import ai_news_watch as watch
 import sources

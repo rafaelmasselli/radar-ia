@@ -2,7 +2,7 @@
 Description=Radar IA - central local de noticias de IA e software
 
 [Service]
-ExecStart=/usr/bin/python3 -I %h/.openclaw/news-watch/radar_app.py
+ExecStart=/usr/bin/python3 -I %h/.openclaw/news-watch/server/src/radar_app.py
 Restart=on-failure
 RestartSec=10
 

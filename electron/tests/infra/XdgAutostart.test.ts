@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 
-import { XdgAutostart, autostartEntry, quoteExecArg } from "./XdgAutostart.js";
+import { XdgAutostart, autostartEntry, quoteExecArg } from "../../src/infra/XdgAutostart.js";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "radar-autostart-"));
 after(() => {

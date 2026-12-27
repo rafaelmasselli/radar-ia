@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { parseCli } from "./cli.js";
+import { parseCli } from "../../src/core/cli.js";
 
 describe("parseCli", () => {
   it("defaults to a visible window and no self-test", () => {

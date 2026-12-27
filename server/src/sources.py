@@ -96,7 +96,7 @@ def load_catalog(text: str) -> Catalog:
     return Catalog(**sections)
 
 
-CATALOG = load_catalog(Path(__file__).with_name("sources.toml").read_text(encoding="utf-8"))
+CATALOG = load_catalog((Path(__file__).resolve().parent.parent / "sources.toml").read_text(encoding="utf-8"))
 REPO_NAMES = {r.repo: r.name for r in CATALOG.github}
 STUDY_TOPICS = {f"{STUDY}{f.url}": f.topic for f in CATALOG.study_feeds}
 LAB_WEIGHTS = {f.name: f.weight for f in CATALOG.labs if f.weight is not None}

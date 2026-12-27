@@ -1,4 +1,4 @@
-"""Tests for sources.py and sources.toml. Run from the repo root: python3 -m unittest discover -s tests"""
+"""Tests for sources.py and sources.toml. Run from the repo root: python3 -m unittest discover -s server/tests"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import sources
 import topics

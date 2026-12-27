@@ -37,11 +37,21 @@ load_node() {
   command -v npm >/dev/null 2>&1 || die "npm not found: install Node.js 24 first"
 }
 
+# The OpenClaw jobs call these two scripts at the root of the repo.
+link_openclaw_scripts() {
+  log "linking the scripts called by the OpenClaw jobs"
+  local script
+  for script in ai_news_watch.py ai_news_digest.py; do
+    ln -sfn "server/src/$script" "$REPO_DIR/$script"
+  done
+}
+
 install_units() {
   log "installing systemd user units"
   install -Dm644 -t "$UNIT_DIR" "$REPO_DIR"/deploy/systemd/*
   systemctl --user daemon-reload
   systemctl --user enable --now radar-ia.service openclaw-whatsapp-watchdog.timer
+  systemctl --user restart radar-ia.service   # "enable --now" keeps a running server on the old code
 }
 
 build_app() {
@@ -85,8 +95,9 @@ check_apparmor() {
 
 main() {
   check_location
-  load_node
+  link_openclaw_scripts
   install_units
+  load_node
   build_app
   install_app
   install_launcher

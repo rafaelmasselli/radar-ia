@@ -45,8 +45,8 @@ import topics
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("RADAR_PORT", "18795"))
 APP_URL = f"http://{HOST}:{PORT}/"
-HTML_FILE = HERE / "radar.html"
-ICON_FILE = HERE / "electron/assets/radar-ia.svg"
+HTML_FILE = HERE.parent / "web/radar.html"
+ICON_FILE = digest.ROOT / "electron/assets/radar-ia.svg"
 LOOP_SECONDS = 60
 AUTO_FETCH_SECONDS = 15 * 60   # same pace as the OpenClaw job
 ARCHIVE_DAYS = 90

@@ -1,4 +1,4 @@
-"""Tests for radar_app.py. Run from the repo root: python3 -m unittest discover -s tests"""
+"""Tests for radar_app.py. Run from the repo root: python3 -m unittest discover -s server/tests"""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import radar_app as app
 import sources
@@ -37,7 +37,7 @@ class AppTest(unittest.TestCase):
 
 class IconTest(unittest.TestCase):
     def test_logo_ships_with_the_repo(self) -> None:
-        self.assertTrue(app.ICON_FILE.is_relative_to(app.HERE))   # served even without running deploy/install.sh
+        self.assertTrue(app.ICON_FILE.is_relative_to(app.digest.ROOT))   # served even without running deploy/install.sh
         self.assertIn(b"<svg", app.ICON_FILE.read_bytes())
 
 

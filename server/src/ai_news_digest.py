@@ -42,6 +42,7 @@ from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent   # raiz do repo, onde ficam o banco e as chaves
 
 sys.path.append(str(HERE))   # com `python3 -I` a pasta do script não entra no sys.path
 
@@ -63,7 +64,7 @@ LLM_PING_TIMEOUT = 3
 LLM_TIMEOUT = 600             # CPU é lento; com GPU leva segundos
 ENRICH_BATCH = 15            # itens por chamada ao LLM
 MAX_ATTEMPTS = 3             # item que o LLM ignora 3x fica só com o título original
-DB_FILE = HERE / "radar.db"  # cache de resumos (compartilhado com o Radar IA)
+DB_FILE = ROOT / "radar.db"  # cache de resumos (compartilhado com o Radar IA)
 
 BACKEND = os.environ.get("NEWS_DIGEST_BACKEND", "ollama")
 MODEL = os.environ.get(
@@ -228,7 +229,7 @@ def call_ollama(user_msg: str) -> str:
 def openrouter_key() -> str:
     key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not key:
-        path = HERE / "openrouter.key"
+        path = ROOT / "openrouter.key"
         key = path.read_text().strip() if path.exists() else ""
     if not key:
         raise RuntimeError("OPENROUTER_API_KEY ausente")

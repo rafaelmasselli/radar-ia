@@ -4,7 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 
-import { DEFAULT_BOUNDS, JsonWindowStateStore, sanitizeBounds } from "./JsonWindowStateStore.js";
+import {
+  DEFAULT_BOUNDS,
+  JsonWindowStateStore,
+  sanitizeBounds,
+} from "../../src/infra/JsonWindowStateStore.js";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "radar-window-"));
 after(() => {
