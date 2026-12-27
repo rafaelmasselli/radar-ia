@@ -25,6 +25,7 @@ import concurrent.futures as cf
 import email.utils
 import fcntl
 import gzip
+import html
 import json
 import os
 import re
@@ -121,6 +122,11 @@ LOG_FILE = STATE_DIR / "news-watch.log"
 LOCK_FILE = STATE_DIR / ".lock"
 
 ATOM = "{http://www.w3.org/2005/Atom}"
+# onde os feeds põem a descrição: primeiro os campos de resumo, depois o texto completo
+SUMMARY_TAGS = ("description", f"{ATOM}summary", "{http://purl.org/rss/1.0/modules/content/}encoded", f"{ATOM}content")
+SUMMARY_CHARS = 240
+SUMMARY_MIN_CHARS = 20          # menos que isso é ruído (ex.: "Comments", no Lobsters)
+FEED_FOOTER_RE = re.compile(r"\s*The post .{1,300}? (?:appeared first on|first appeared on) .*$")
 
 
 # ---------------------------------------------------------------------------
@@ -136,6 +142,7 @@ class Item:
     url: str
     published: str | None = None   # ISO-8601 UTC, quando conhecido
     extra: str = ""                # ex.: "512 pts"
+    summary: str = ""              # descrição curta que veio no feed
 
     def published_dt(self) -> datetime | None:
         return datetime.fromisoformat(self.published) if self.published else None
@@ -193,6 +200,18 @@ def clean(text: str | None) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
 
+def feed_summary(node: ET.Element, title: str) -> str:
+    """Descrição do item em texto puro, cortada em SUMMARY_CHARS; vazia se não acrescentar nada ao título."""
+    raw = next((text for tag in SUMMARY_TAGS if (text := clean(node.findtext(tag)))), "")
+    text = re.sub(r"<(script|style)\b.*?</\1>|<[^>]*>", " ", raw[:50_000], flags=re.IGNORECASE)
+    text = FEED_FOOTER_RE.sub("", clean(html.unescape(text)))
+    if len(text) < SUMMARY_MIN_CHARS or text.casefold() == title.casefold():
+        return ""
+    if len(text) <= SUMMARY_CHARS:
+        return text
+    return text[:SUMMARY_CHARS].rsplit(" ", 1)[0].rstrip(" ,.;:–—-") + "…"
+
+
 def parse_feed(source: str, label: str, raw: bytes) -> list[Item]:
     root = ET.fromstring(raw)
     items: list[Item] = []
@@ -202,7 +221,7 @@ def parse_feed(source: str, label: str, raw: bytes) -> list[Item]:
         guid = clean(node.findtext("guid")) or link or title
         if title and (link or guid):
             items.append(Item(source, label, guid, title, link or guid,
-                              parse_date(node.findtext("pubDate"))))
+                              parse_date(node.findtext("pubDate")), summary=feed_summary(node, title)))
     for node in root.iter(f"{ATOM}entry"):                  # Atom
         title = clean(node.findtext(f"{ATOM}title"))
         link_el = node.find(f"{ATOM}link[@rel='alternate']")
@@ -212,7 +231,8 @@ def parse_feed(source: str, label: str, raw: bytes) -> list[Item]:
         key = clean(node.findtext(f"{ATOM}id")) or link or title
         date = node.findtext(f"{ATOM}published") or node.findtext(f"{ATOM}updated")
         if title and (link or key):
-            items.append(Item(source, label, key, title, link or key, parse_date(date)))
+            items.append(Item(source, label, key, title, link or key, parse_date(date),
+                              summary=feed_summary(node, title)))
     return items
 
 

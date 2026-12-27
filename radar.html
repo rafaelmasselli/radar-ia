@@ -186,6 +186,16 @@ main { min-width: 0; margin-left: 224px; }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
 
 /* personal radar ("Para mim") */
+.topics { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+.topics[hidden] { display: none; }
+.topics button {
+  all: unset; cursor: pointer; padding: 4px 11px; border: 1px solid var(--line); border-radius: 999px;
+  font-size: 13px; color: var(--muted); white-space: nowrap;
+}
+.topics button:hover { color: var(--text); border-color: var(--faint); }
+.topics button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.topics button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.topics small { margin-left: 6px; font: 11.5px var(--mono); color: var(--faint); }
 .radar { margin: 6px 0 4px; padding: 10px 0 14px; border-bottom: 1px solid var(--line); }
 .radar[hidden], .radar-form[hidden] { display: none; }
 .radar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
@@ -256,11 +266,12 @@ main { min-width: 0; margin-left: 224px; }
     </div>
     <button class="btn pill" id="newPill" hidden title="Mostrar as notícias que chegaram enquanto você lia"></button>
     <span class="spacer"></span>
-    <button class="btn" id="fetchBtn" title="Busca as fontes agora (também avisa no WhatsApp)">Atualizar</button>
+    <button class="btn" id="fetchBtn" title="Busca as fontes agora (com o OpenClaw, também avisa no WhatsApp)">Atualizar</button>
     <button class="btn" id="readAllBtn" title="Marca como lidas as notícias desta lista">Marcar como lidas</button>
   </div></div>
   <div class="feed">
     <div class="feed-head"><h1 id="viewTitle">Tudo</h1><span id="viewCount"></span></div>
+    <div class="topics" id="topics" role="group" aria-label="Filtrar por tema" hidden></div>
     <div class="radar" id="radarBar" hidden>
       <div class="radar-row">
         <p id="radarText" role="status" aria-live="polite"></p>
@@ -339,6 +350,7 @@ const S = {
   items: [], status: {}, settings: {}, view: localStorage.getItem("view") || "tudo",
   q: "", unreadOnly: localStorage.getItem("unreadOnly") === "1",
   days: localStorage.getItem("days") || "14", sel: null, loadedOnce: false,
+  topic: localStorage.getItem("topic") || "", topics: {},
 };
 
 // ---------- utilidades ----------
@@ -416,6 +428,7 @@ async function load(opts = {}) {
     S.uiVersion = d.ui_version;
     S.status = d.status;
     S.radar = d.radar || {};
+    S.topics = d.topics || {};
     if (S.radar.progress?.running) watchRadar();
     const sig = JSON.stringify([d.items, d.settings, d.days_ai, d.radar]);
     if (S.loadedOnce && sig === S.sig) { renderStatus(); renderRadar(); return; }   // nada mudou
@@ -449,11 +462,17 @@ function matchesView(it, view) {
 }
 function matchesQuery(it) {
   if (!S.q) return true;
-  const hay = [it.titulo_pt, it.title, it.resumo, it.label, it.repo_name, it.descricao].join(" ").toLowerCase();
+  const hay = [it.titulo_pt, it.title, it.resumo, it.label, it.repo_name, it.descricao, it.summary].join(" ").toLowerCase();
   return S.q.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
 }
-function visible(view = S.view) {
-  return S.items.filter((it) => matchesView(it, view) && matchesQuery(it) && (!S.unreadOnly || !it.read));
+// The topic filter exists only in "Estudo"; an unknown stored topic means no filter.
+const activeTopic = () => (S.view === "estudo" && Object.hasOwn(S.topics, S.topic) ? S.topic : "");
+function inCurrentList(it) {
+  const topic = activeTopic();
+  return matchesView(it, S.view) && (!topic || it.topics.includes(topic));
+}
+function visible() {
+  return S.items.filter((it) => inCurrentList(it) && matchesQuery(it) && (!S.unreadOnly || !it.read));
 }
 const ALSO_SHOWN = 3;
 
@@ -630,14 +649,15 @@ function articleRow(it, day) {
     personal && KIND_LABEL[it.rel.kind] ? el("span", { text: KIND_LABEL[it.rel.kind] }) : null,
     !personal && imp >= 4 ? el("span", { class: "hot", text: "Destaque" }) : null,
     !personal && score >= PERSONAL_MIN ? el("span", { class: "mine", title: it.rel.reason || null, text: "Para você" }) : null,
-    !personal && CAT_LABEL[it.categoria] ? el("span", { text: CAT_LABEL[it.categoria] }) : null,
+    it.kind === "study" ? el("span", { text: it.topics.map((t) => S.topics[t]).join(", ") })
+      : !personal && CAT_LABEL[it.categoria] ? el("span", { text: CAT_LABEL[it.categoria] }) : null,
     it.pts != null ? el("a", { href: `https://news.ycombinator.com/item?id=${encodeURIComponent(it.key)}`, target: "_blank",
       rel: "noopener", title: "Comentários no Hacker News", text: `${it.pts} pontos` }) : null,
     it.source.startsWith("reddit:") && it.extra ? el("span", { text: `${it.extra.replace(" pts", "")} pontos` }) : null,
     alsoLinks(it),
     el("span", {}, aiButton(it, "Resumir")),
   );
-  const summary = it.resumo || it.descricao;
+  const summary = it.resumo || it.descricao || it.summary;
   const why = personal && it.rel.reason ? el("p", { class: "why" }, el("b", { text: "Por que ler: " }), it.rel.reason) : null;
   return el("article", { class: rowClass(it, !personal && imp && imp <= 2 ? "low" : ""), "data-id": it.id, onclick: () => selectRow(it) },
     timeCell(it, day),
@@ -681,7 +701,7 @@ function renderList() {
   const items = visible();
   const view = VIEWS.find((v) => v.id === S.view);
   document.getElementById("viewTitle").textContent = view?.title || view?.label || "Tudo";
-  const unread = S.items.filter((it) => matchesView(it, S.view) && !it.read).length;
+  const unread = S.items.filter((it) => inCurrentList(it) && !it.read).length;
   document.getElementById("viewCount").textContent =
     !S.loadedOnce ? "" : unread ? `${unread} não ${unread === 1 ? "lida" : "lidas"}` : "tudo lido";
   if (!items.length) { list.replaceChildren(emptyState()); return; }
@@ -706,6 +726,19 @@ function renderList() {
     if (rels.length) out.push(el("h3", { class: "sub", text: "Releases" }), ...rels.map((it) => releaseRow(it, k)));
   }
   list.replaceChildren(...out);
+}
+
+function renderTopics() {
+  const bar = document.getElementById("topics");
+  bar.hidden = S.view !== "estudo";
+  if (bar.hidden) return;
+  const study = S.items.filter((it) => it.kind === "study"), current = activeTopic();
+  const chip = (id, label, count) => el("button", { type: "button", "data-topic": id, "aria-pressed": String(current === id) },
+    label, el("small", { text: count }));
+  bar.replaceChildren(chip("", "Todos", study.length), ...Object.entries(S.topics)
+    .map(([id, label]) => [id, label, study.filter((it) => it.topics.includes(id)).length])
+    .filter(([id, , count]) => count || id === current)
+    .map((args) => chip(...args)));
 }
 
 function emptyState() {
@@ -779,14 +812,14 @@ function renderStatus() {
   if (st.pending) parts.push(`${st.pending} aguardando resumo`);
   const box = document.getElementById("status");
   box.replaceChildren(parts.join(" · "));
-  if (st.gpu_ok === false) box.append(el("div", { class: "warn", text: "GPU indisponível: resumos pausados" }));
+  if (st.llm_ok === false) box.append(el("div", { class: "warn", text: "Modelo local indisponível: resumos pausados" }));
   if (st.error) box.append(el("div", { class: "warn", text: st.error }));
   const fb = document.getElementById("fetchBtn");
   fb.disabled = !!st.fetching;
   fb.textContent = st.fetching ? "Atualizando…" : "Atualizar";
 }
 
-function render() { renderNav(); renderList(); renderStatus(); renderRadar(); }
+function render() { renderNav(); renderTopics(); renderList(); renderStatus(); renderRadar(); }
 
 function markSel() {
   document.querySelectorAll(".sel").forEach((n) => n.classList.remove("sel"));
@@ -799,6 +832,13 @@ document.getElementById("q").addEventListener("input", (e) => { S.q = e.target.v
 const unreadBox = document.getElementById("unreadOnly");
 unreadBox.checked = S.unreadOnly;
 unreadBox.addEventListener("change", (e) => { S.unreadOnly = e.target.checked; localStorage.setItem("unreadOnly", S.unreadOnly ? "1" : "0"); render(); });
+document.getElementById("topics").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-topic]");
+  if (!b) return;
+  S.topic = b.dataset.topic; S.sel = null; localStorage.setItem("topic", S.topic);
+  render(); window.scrollTo(0, 0);
+  document.querySelector(`#topics [data-topic="${CSS.escape(S.topic)}"]`)?.focus();
+});
 const sortGroup = document.getElementById("sort");
 function renderSort() {
   for (const b of sortGroup.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.sort === S.sort));

@@ -79,6 +79,36 @@ class ParseFeedTest(WatchTest):
         self.assertIsNone(watch.parse_date(None))
 
 
+class FeedSummaryTest(WatchTest):
+    def summary(self, description: str, title: str = "Title") -> str:
+        body = f"<rss><item><title>{title}</title><link>https://e.com</link>{description}</item></rss>".encode()
+        [parsed] = watch.parse_feed("news:a", "A", body)
+        return parsed.summary
+
+    def test_html_becomes_plain_text(self) -> None:
+        self.assertEqual(self.summary("<description><![CDATA[<style>p{}</style><p>Caching &amp; queues,</p> <b>explained</b>"
+                                      " simply]]></description>"), "Caching & queues, explained simply")
+
+    def test_long_text_is_cut_at_a_word(self) -> None:
+        text = self.summary(f"<description>{'word ' * 200}</description>")
+        self.assertLessEqual(len(text), watch.SUMMARY_CHARS + 1)
+        self.assertTrue(text.endswith("word…"))
+
+    def test_noise_is_dropped(self) -> None:
+        title = "A title long enough to be a summary"
+        self.assertEqual(self.summary("<description>Comments</description>"), "")
+        self.assertEqual(self.summary(f"<description>{title}</description>", title), "")
+        self.assertEqual(self.summary("<description>A useful description here. The post X appeared first on Y.</description>"),
+                         "A useful description here.")
+
+    def test_full_content_is_the_fallback(self) -> None:
+        content = "{http://purl.org/rss/1.0/modules/content/}encoded"
+        node = watch.ET.Element("item")
+        watch.ET.SubElement(node, "description").text = " "
+        watch.ET.SubElement(node, content).text = "<p>The whole article text</p>"
+        self.assertEqual(watch.feed_summary(node, "Title"), "The whole article text")
+
+
 class FetchFilterTest(WatchTest):
     def test_github_skips_prereleases_and_unwanted_tags(self) -> None:
         repo = sources.Repo("QwenLM/qwen-code", "Qwen Code", tags=r"^v\d+\.\d+\.\d+$")
