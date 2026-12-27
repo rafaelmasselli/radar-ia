@@ -34,6 +34,12 @@ class AppTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
 
+class IconTest(unittest.TestCase):
+    def test_logo_ships_with_the_repo(self) -> None:
+        self.assertTrue(app.ICON_FILE.is_relative_to(app.HERE))   # served even without running deploy/install.sh
+        self.assertIn(b"<svg", app.ICON_FILE.read_bytes())
+
+
 class AutoFetchTest(AppTest):
     def collected(self, seconds_ago: float) -> None:
         app.watch.STATE_FILE.touch()
